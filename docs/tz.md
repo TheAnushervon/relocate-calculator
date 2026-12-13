@@ -119,7 +119,7 @@ runway_months   = savings / monthly_cost
 | F7 | Сравнение стран: таблица «страна, вердикт, нехватка, месяцев до готовности», сортировка | Строится по 6 странам для выбранного профиля |
 | F8 | Ошибки и загрузка в UI | См. раздел 7 |
 
-API (все, кроме `/auth/*`, требуют токен): `/auth/register`, `/auth/login`, `/profiles` (GET, POST), `/profiles/{id}` (GET, PUT, DELETE), `/countries` (GET, POST*), `/countries/{id}/indicators` (GET, POST*), `/assessments/preview`, `/assessments` (GET, POST), `/assessments/{id}` (GET, DELETE), `/compare?profile_id=`. (* только admin)
+API (все, кроме `/auth/*` и `/health`, требуют токен): `/auth/register`, `/auth/login`, `/me`, `/profiles` (GET, POST), `/profiles/{id}` (GET, PUT, DELETE), `/countries` (GET, POST*), `/countries/{id}/indicators` (GET, POST*), `/assessments/preview`, `/assessments` (GET, POST), `/assessments/{id}` (GET, DELETE), `/compare?profile_id=`. (* только admin)
 
 ## 7. Интерфейс
 

@@ -20,9 +20,13 @@ pip install -r requirements.txt
 docker compose up -d db         # БД на 127.0.0.1:5440, заодно создаёт relocate_test и relocate_restore
 python scripts/migrate.py       # применяет migrations/*.sql
 python scripts/seed.py          # 6 стран
+python scripts/create_admin.py you@example.com   # администратор (спросит пароль); через API admin не создаётся
+uvicorn app.main:app --reload   # API на http://127.0.0.1:8000, документация: /docs
 ```
 
-Проверка: `psql "$DATABASE_URL" -c '\dt'`.
+Проверка БД: `psql "$DATABASE_URL" -c '\dt'`. Тесты (используют только `relocate_test`): `python -m pytest -q`.
+
+Первый вход: `POST /auth/register` → `POST /auth/login` → заголовок `Authorization: Bearer <токен>` → `GET /me`.
 
 ## Структура
 

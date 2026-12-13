@@ -20,18 +20,15 @@ ROOT = Path(__file__).resolve().parent.parent
 MIGRATIONS = ROOT / "migrations"
 
 
-def main() -> int:
-    load_dotenv(ROOT / ".env")
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--db", default=os.environ.get("DATABASE_URL"))
-    parser.add_argument("--upto", help="последняя версия для применения, например 001")
-    args = parser.parse_args()
-    if not args.db:
-        print("Нет DATABASE_URL (см. .env.example)", file=sys.stderr)
-        return 2
+def apply_migrations(db_url: str, upto: str | None = None, quiet: bool = False) -> int:
+    """Применяет неприменённые миграции. Возвращает 0 при успехе, 1 при ошибке миграции."""
+
+    def say(msg: str) -> None:
+        if not quiet:
+            print(msg)
 
     files = sorted(MIGRATIONS.glob("*.sql"))
-    with psycopg.connect(args.db) as conn:
+    with psycopg.connect(db_url) as conn:
         conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_migrations ("
             "version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())"
@@ -41,10 +38,10 @@ def main() -> int:
         applied = 0
         for f in files:
             version = f.name.split("_", 1)[0]
-            if args.upto and version > args.upto:
+            if upto and version > upto:
                 break
             if version in done:
-                print(f"= {f.name} уже применена")
+                say(f"= {f.name} уже применена")
                 continue
             try:
                 with conn.transaction():
@@ -53,10 +50,22 @@ def main() -> int:
             except Exception as exc:
                 print(f"! {f.name}: ошибка, миграция откатана: {exc}", file=sys.stderr)
                 return 1
-            print(f"+ {f.name} применена")
+            say(f"+ {f.name} применена")
             applied += 1
-        print(f"Готово. Применено новых: {applied}")
+        say(f"Готово. Применено новых: {applied}")
     return 0
+
+
+def main() -> int:
+    load_dotenv(ROOT / ".env")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--db", default=os.environ.get("DATABASE_URL"))
+    parser.add_argument("--upto", help="последняя версия для применения, например 001")
+    args = parser.parse_args()
+    if not args.db:
+        print("Нет DATABASE_URL (см. .env.example)", file=sys.stderr)
+        return 2
+    return apply_migrations(args.db, args.upto)
 
 
 if __name__ == "__main__":
