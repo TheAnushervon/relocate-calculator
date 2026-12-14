@@ -56,7 +56,7 @@ def _jsonb(obj: dict) -> Jsonb:
 
 # ---------- общие шаги расчёта ----------
 
-def _load_inputs(conn, user_id: int, profile_id: int, country_id: int):
+def load_inputs(conn, user_id: int, profile_id: int, country_id: int):
     """Профиль только свой и не архивный (чужой = несуществующий = 404), страна не архивная,
     показатели последние по дате."""
     profile = conn.execute(
@@ -82,7 +82,7 @@ def _load_inputs(conn, user_id: int, profile_id: int, country_id: int):
     return profile, country, ind
 
 
-def _compute(profile: dict, ind: dict, expected_income) -> AssessmentResult:
+def compute_result(profile: dict, ind: dict, expected_income) -> AssessmentResult:
     return assess(
         ProfileInput(
             net_income_usd=profile["net_income_usd"],
@@ -109,8 +109,8 @@ def _compute(profile: dict, ind: dict, expected_income) -> AssessmentResult:
 @router.post("/preview", response_model=AssessmentPreviewOut)
 def preview(data: AssessmentPreviewIn, user: CurrentUser, conn: Conn):
     """Считает оценку по последним показателям страны. Ничего не записывает в БД."""
-    profile, _country, ind = _load_inputs(conn, user["id"], data.profile_id, data.country_id)
-    result = _compute(profile, ind, data.expected_income_usd)
+    profile, _country, ind = load_inputs(conn, user["id"], data.profile_id, data.country_id)
+    result = compute_result(profile, ind, data.expected_income_usd)
     return AssessmentPreviewOut(
         verdict=result.verdict,
         items=[ItemOut(kind=i.kind, status=i.status, value=i.value, threshold=i.threshold, note=i.note) for i in result.items],
@@ -184,8 +184,8 @@ def create_assessment(
         return _replay(conn, existing, data, uid, response)
 
     # 2) расчёт
-    profile, country, ind = _load_inputs(conn, uid, data.profile_id, data.country_id)
-    result = _compute(profile, ind, data.expected_income_usd)
+    profile, country, ind = load_inputs(conn, uid, data.profile_id, data.country_id)
+    result = compute_result(profile, ind, data.expected_income_usd)
 
     # 3) запись. ON CONFLICT: если параллельный запрос с тем же ключом успел раньше, вставка ждёт его
     #    завершения и ничего не вставляет (защита работает в БД, а не в кнопке интерфейса)

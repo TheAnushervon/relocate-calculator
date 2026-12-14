@@ -9,3 +9,4 @@ email-validator>=2.1
 # тесты
 pytest>=8.0
 httpx>=0.27
+playwright>=1.40     # браузерные тесты интерфейса (tests/e2e); нужен установленный Google Chrome

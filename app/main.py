@@ -1,11 +1,19 @@
 """Точка входа FastAPI: uvicorn app.main:app"""
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.db import make_pool
-from app.routers import assessments, auth, countries, profiles
+from app.routers import assessments, auth, compare, countries, profiles
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+# Интерфейс не использует встроенные скрипты и стили: всё грузится только с нашего же адреса.
+UI_CSP = "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 
 @asynccontextmanager
@@ -24,6 +32,16 @@ def create_app() -> FastAPI:
     app.include_router(profiles.router)
     app.include_router(countries.router)
     app.include_router(assessments.router)
+    app.include_router(compare.router)
+
+    @app.middleware("http")
+    async def ui_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/ui"):  # Swagger (/docs) подключает скрипты с CDN, ему политику не ставим
+            response.headers["Content-Security-Policy"] = UI_CSP
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     @app.get("/health")
     def health():
@@ -31,6 +49,15 @@ def create_app() -> FastAPI:
             conn.execute("SELECT 1")
         return {"status": "ok"}
 
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        return RedirectResponse("/ui/favicon.svg")
+
+    @app.get("/", include_in_schema=False)
+    def root():
+        return RedirectResponse("/ui/")
+
+    app.mount("/ui", StaticFiles(directory=STATIC_DIR, html=True), name="ui")
     return app
 
 
