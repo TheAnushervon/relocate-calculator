@@ -5,7 +5,7 @@ from fastapi import FastAPI
 
 from app.config import get_settings
 from app.db import make_pool
-from app.routers import auth, countries, profiles
+from app.routers import assessments, auth, countries, profiles
 
 
 @asynccontextmanager
@@ -23,6 +23,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(profiles.router)
     app.include_router(countries.router)
+    app.include_router(assessments.router)
 
     @app.get("/health")
     def health():
