@@ -23,6 +23,8 @@ def get_conn(request: Request) -> Iterator[psycopg.Connection]:
     """Одно соединение на запрос.
 
     Выход без ошибки = COMMIT, любое исключение (в том числе HTTPException) = ROLLBACK.
+    Выход происходит до отправки ответа (см. scope="function" в app/deps.py): клиент не получит
+    успех, пока транзакция не зафиксирована, и получит ошибку, если фиксация не удалась.
     """
     with request.app.state.pool.connection() as conn:
         yield conn
