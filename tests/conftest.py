@@ -63,6 +63,13 @@ def client():
 
 
 @pytest.fixture
+def client_no_raise():
+    """Клиент, который возвращает 500 вместо того, чтобы пробросить исключение сервера в тест."""
+    with TestClient(create_app(), raise_server_exceptions=False) as c:
+        yield c
+
+
+@pytest.fixture
 def db():
     with psycopg.connect(TEST_URL, autocommit=True) as conn:
         yield conn
