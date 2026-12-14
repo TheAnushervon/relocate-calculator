@@ -28,18 +28,31 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import create_app  # noqa: E402
 from migrate import apply_migrations  # noqa: E402
+from seed import COUNTRIES  # noqa: E402
+
+SEED_CODES = [c[0] for c in COUNTRIES]
 
 
 @pytest.fixture(scope="session", autouse=True)
 def _migrated_db():
     assert apply_migrations(TEST_URL, quiet=True) == 0
+    with psycopg.connect(TEST_URL) as conn:
+        for code, name, region in COUNTRIES:
+            conn.execute(
+                "INSERT INTO countries (code, name, region) VALUES (%s, %s, %s) ON CONFLICT (code) DO NOTHING",
+                (code, name, region),
+            )
 
 
 @pytest.fixture(autouse=True)
 def _clean_db(_migrated_db):
-    """Перед каждым тестом пустые users (и всё, что от них зависит). Страны остаются."""
+    """Перед каждым тестом: пустые users (и всё, что от них зависит), пустые показатели стран,
+    в справочнике только 6 стартовых стран, все не в архиве."""
     with psycopg.connect(TEST_URL) as conn:
         conn.execute("TRUNCATE users RESTART IDENTITY CASCADE")
+        conn.execute("DELETE FROM country_indicators")
+        conn.execute("DELETE FROM countries WHERE code <> ALL(%s)", (SEED_CODES,))
+        conn.execute("UPDATE countries SET archived_at = NULL")
     yield
 
 
@@ -71,6 +84,19 @@ def login_token(client, email="user@example.com", password=PASSWORD) -> str:
 
 def auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+def user_headers(client, email="user@example.com") -> dict:
+    """Регистрирует обычного пользователя и возвращает заголовок с его токеном."""
+    assert register(client, email).status_code == 201
+    return auth(login_token(client, email))
+
+
+def admin_headers(client, db, email="admin@example.com") -> dict:
+    """Регистрирует пользователя, выдаёт ему роль admin в БД и возвращает заголовок с токеном."""
+    assert register(client, email).status_code == 201
+    db.execute("UPDATE users SET role = 'admin' WHERE email = %s", (email,))
+    return auth(login_token(client, email))
 
 
 def make_token(user_id: int, key: str, *, minutes: int = 60) -> str:
