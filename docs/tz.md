@@ -104,7 +104,16 @@ runway_months   = savings / monthly_cost
 
 Вердикт: есть хотя бы один `fail` → `not_ready`; иначе есть `warn` → `almost`; иначе `ready`.
 `shortfall_usd = max(0, target_runway_months * monthly_cost - savings)`.
-`months_to_ready = ceil(shortfall / (net_income_profile - monthly_expenses))`, если знаменатель > 0, иначе NULL («при текущих накоплениях не достигается»).
+`months_to_ready = ceil(shortfall / (net_income_profile - monthly_expenses_profile))`, если знаменатель > 0, иначе NULL («при текущих накоплениях не достигается»).
+
+Граничные случаи (уточнено при реализации шага 4):
+- Границы порогов включаются в лучший статус: ровно 20% свободных, ровно цель по подушке, ровно половина цели, ровно 365 дней, ровно требуемые сбережения или доход → лучший из двух статусов.
+- `monthly_cost = 0`: делить нельзя, `runway` = pass, `runway_months` не определён (null).
+- `shortfall = 0` → `months_to_ready = 0`, даже если человек сейчас не откладывает.
+- `months_to_ready` округляется вверх.
+- Расчёт ведётся в `Decimal`, округление до сотых только в итоговых числах.
+- `min_income_usd` для правила `entry` появится в миграции 002; до неё это условие не срабатывает.
+- `residence_status` в расчёте пока не участвует.
 
 ## 6. Функциональные требования
 
