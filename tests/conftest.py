@@ -1,6 +1,10 @@
 """Общие фикстуры. Тесты работают ТОЛЬКО с отдельной БД relocate_test."""
 import os
+import socket
+import subprocess
 import sys
+import time
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -110,3 +114,37 @@ def make_token(user_id: int, key: str, *, minutes: int = 60) -> str:
     now = datetime.now(timezone.utc)
     payload = {"sub": str(user_id), "iat": now, "exp": now + timedelta(minutes=minutes)}
     return jwt.encode(payload, key, algorithm="HS256")
+
+
+@pytest.fixture(scope="session")
+def live_server():
+    """Настоящий сервер (uvicorn в отдельном процессе) на тестовой БД.
+
+    Нужен там, где важен момент отправки ответа: TestClient дожидается завершения всего приложения
+    и скрывает ошибки порядка «ответ раньше COMMIT»."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port), "--log-level", "critical"],
+        cwd=ROOT, env=os.environ | {"APP_ENV": "test"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    url = f"http://127.0.0.1:{port}"
+    try:
+        for _ in range(60):
+            try:
+                urllib.request.urlopen(f"{url}/health", timeout=1)
+                break
+            except Exception:
+                if proc.poll() is not None:
+                    raise RuntimeError("сервер для тестов не запустился")
+                time.sleep(0.3)
+        else:
+            raise RuntimeError("сервер для тестов не ответил за 18 секунд")
+        yield url
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()

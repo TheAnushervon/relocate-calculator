@@ -15,7 +15,10 @@ from app.security import decode_access_token
 
 _bearer = HTTPBearer(auto_error=False)
 
-Conn = Annotated[psycopg.Connection, Depends(get_conn)]
+# scope="function": код после yield (COMMIT или ROLLBACK) выполняется ДО отправки ответа клиенту.
+# При значении по умолчанию ("request") COMMIT шёл после ответа: клиент получал 201 раньше фиксации
+# и даже если COMMIT падал. Подробности и доказательство: tests/test_commit_before_response.py.
+Conn = Annotated[psycopg.Connection, Depends(get_conn, scope="function")]
 
 
 def _unauthorized() -> HTTPException:
