@@ -5,7 +5,7 @@ from fastapi import FastAPI
 
 from app.config import get_settings
 from app.db import make_pool
-from app.routers import auth
+from app.routers import auth, countries, profiles
 
 
 @asynccontextmanager
@@ -21,6 +21,8 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(title="Релокейт-калькулятор", lifespan=lifespan)
     app.include_router(auth.router)
+    app.include_router(profiles.router)
+    app.include_router(countries.router)
 
     @app.get("/health")
     def health():
