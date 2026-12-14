@@ -18,7 +18,7 @@ ProfileId = Annotated[int, Path(ge=1, le=9223372036854775807)]
 COLS = (
     "id, name, net_income_usd, savings_usd, monthly_expenses_usd, profession, experience_years, "
     "age, languages, citizenship, residence_status, diploma_recognized, criminal_record, "
-    "target_runway_months, created_at"
+    "target_runway_months, dependents, created_at"
 )
 
 NOT_FOUND = HTTPException(status_code=404, detail="Профиль не найден")
@@ -39,10 +39,10 @@ def create_profile(data: ProfileIn, user: CurrentUser, conn: Conn):
     return conn.execute(
         "INSERT INTO profiles (user_id, name, net_income_usd, savings_usd, monthly_expenses_usd, profession, "
         "experience_years, age, languages, citizenship, residence_status, diploma_recognized, "
-        "criminal_record, target_runway_months) "
+        "criminal_record, target_runway_months, dependents) "
         "VALUES (%(user_id)s, %(name)s, %(net_income_usd)s, %(savings_usd)s, %(monthly_expenses_usd)s, "
         "%(profession)s, %(experience_years)s, %(age)s, %(languages)s, %(citizenship)s, "
-        "%(residence_status)s, %(diploma_recognized)s, %(criminal_record)s, %(target_runway_months)s) "
+        "%(residence_status)s, %(diploma_recognized)s, %(criminal_record)s, %(target_runway_months)s, %(dependents)s) "
         f"RETURNING {COLS}",
         params,
     ).fetchone()
@@ -68,7 +68,7 @@ def update_profile(profile_id: ProfileId, data: ProfileIn, user: CurrentUser, co
         "profession = %(profession)s, experience_years = %(experience_years)s, age = %(age)s, "
         "languages = %(languages)s, citizenship = %(citizenship)s, residence_status = %(residence_status)s, "
         "diploma_recognized = %(diploma_recognized)s, criminal_record = %(criminal_record)s, "
-        "target_runway_months = %(target_runway_months)s "
+        "target_runway_months = %(target_runway_months)s, dependents = %(dependents)s "
         f"WHERE id = %(id)s AND user_id = %(user_id)s AND archived_at IS NULL RETURNING {COLS}",
         params,
     ).fetchone()

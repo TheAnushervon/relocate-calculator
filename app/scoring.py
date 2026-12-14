@@ -38,7 +38,7 @@ class IndicatorInput:
     entry_type: str                      # visa_free | evisa | visa_required
     visa_free_days: int | None = None
     min_savings_usd: Decimal | None = None
-    min_income_usd: Decimal | None = None  # колонка появится в миграции 002; пока всегда None
+    min_income_usd: Decimal | None = None  # миграция 002; None = условия по доходу нет
 
 
 @dataclass(frozen=True)

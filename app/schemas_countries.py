@@ -45,6 +45,7 @@ class IndicatorIn(BaseModel):
     entry_type: EntryType
     visa_free_days: int | None = Field(default=None, gt=0, le=3650)
     min_savings_usd: Money | None = None
+    min_income_usd: Money | None = None   # миграция 002: минимальный ожидаемый доход для визы
     note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
     source_url: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500, pattern=r"^https?://\S+$")
@@ -75,5 +76,6 @@ class IndicatorOut(BaseModel):
     entry_type: str
     visa_free_days: int | None
     min_savings_usd: float | None
+    min_income_usd: float | None
     note: str | None
     source_url: str

@@ -14,7 +14,7 @@ BigId = Annotated[int, Path(ge=1, le=9223372036854775807)]
 COUNTRY_COLS = "id, code, name, region"
 IND_COLS = (
     "id, country_id, collected_at, cost_living_usd, rent_1br_usd, avg_net_salary_usd, tax_rate_pct, "
-    "entry_type, visa_free_days, min_savings_usd, note, source_url"
+    "entry_type, visa_free_days, min_savings_usd, min_income_usd, note, source_url"
 )
 
 
@@ -87,7 +87,7 @@ def list_indicators(country_id: BigId, user: CurrentUser, conn: Conn):
 
 _IND_PARAMS = (
     "%(country_id)s, %(collected_at)s, %(cost_living_usd)s, %(rent_1br_usd)s, %(avg_net_salary_usd)s, "
-    "%(tax_rate_pct)s, %(entry_type)s, %(visa_free_days)s, %(min_savings_usd)s, %(note)s, %(source_url)s"
+    "%(tax_rate_pct)s, %(entry_type)s, %(visa_free_days)s, %(min_savings_usd)s, %(min_income_usd)s, %(note)s, %(source_url)s"
 )
 
 
@@ -97,7 +97,7 @@ def create_indicator(country_id: BigId, data: IndicatorIn, admin: AdminUser, con
     try:
         return conn.execute(
             "INSERT INTO country_indicators (country_id, collected_at, cost_living_usd, rent_1br_usd, "
-            "avg_net_salary_usd, tax_rate_pct, entry_type, visa_free_days, min_savings_usd, note, source_url) "
+            "avg_net_salary_usd, tax_rate_pct, entry_type, visa_free_days, min_savings_usd, min_income_usd, note, source_url) "
             f"VALUES ({_IND_PARAMS}) RETURNING {IND_COLS}",
             data.model_dump() | {"country_id": country_id},
         ).fetchone()
@@ -113,7 +113,7 @@ def update_indicator(country_id: BigId, indicator_id: BigId, data: IndicatorIn, 
             "UPDATE country_indicators SET collected_at = %(collected_at)s, cost_living_usd = %(cost_living_usd)s, "
             "rent_1br_usd = %(rent_1br_usd)s, avg_net_salary_usd = %(avg_net_salary_usd)s, "
             "tax_rate_pct = %(tax_rate_pct)s, entry_type = %(entry_type)s, visa_free_days = %(visa_free_days)s, "
-            "min_savings_usd = %(min_savings_usd)s, note = %(note)s, source_url = %(source_url)s "
+            "min_savings_usd = %(min_savings_usd)s, min_income_usd = %(min_income_usd)s, note = %(note)s, source_url = %(source_url)s "
             f"WHERE id = %(id)s AND country_id = %(country_id)s RETURNING {IND_COLS}",
             data.model_dump() | {"id": indicator_id, "country_id": country_id},
         ).fetchone()

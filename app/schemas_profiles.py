@@ -31,6 +31,7 @@ class ProfileIn(BaseModel):
     diploma_recognized: bool = False
     criminal_record: bool = False
     target_runway_months: int = Field(default=6, ge=1, le=36)
+    dependents: int = Field(default=0, ge=0, le=20, strict=True)   # миграция 002; strict: true не считается числом 1; в формулу пока не входит
 
 
 class ProfileOut(BaseModel):
@@ -48,4 +49,5 @@ class ProfileOut(BaseModel):
     diploma_recognized: bool
     criminal_record: bool
     target_runway_months: int
+    dependents: int
     created_at: datetime
