@@ -148,3 +148,33 @@ def live_server():
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def url_for(dbname: str) -> str:
+    """Адрес другой базы на том же сервере PostgreSQL, что и тестовая."""
+    head, _, _ = TEST_URL.rpartition("/")
+    return f"{head}/{dbname}"
+
+
+@pytest.fixture
+def make_db():
+    """Создаёт временные базы relocate_mig_<случайно> (по желанию из шаблона) и удаляет их после теста."""
+    import uuid
+
+    from psycopg import sql
+    created = []
+
+    def create(template: str | None = None) -> str:
+        name = f"relocate_mig_{uuid.uuid4().hex[:8]}"
+        with psycopg.connect(url_for("postgres"), autocommit=True) as c:
+            q = sql.SQL("CREATE DATABASE {} ").format(sql.Identifier(name))
+            if template:
+                q += sql.SQL("TEMPLATE {}").format(sql.Identifier(template))
+            c.execute(q)
+        created.append(name)
+        return name
+
+    yield create
+    with psycopg.connect(url_for("postgres"), autocommit=True) as c:
+        for name in created:
+            c.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))

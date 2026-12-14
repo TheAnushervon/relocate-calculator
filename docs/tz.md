@@ -78,11 +78,13 @@
 
 ### Миграции
 - **001** создаёт схему выше.
-- **002** (для теста «миграция со старыми данными»): `ALTER TABLE profiles ADD dependents INT NOT NULL DEFAULT 0 CHECK (dependents >= 0)`; `ALTER TABLE country_indicators ADD min_income_usd NUMERIC(12,2) NULL`. Старые записи остаются, `dependents = 0`.
-- Проверка: БД после 001 заполнена данными → копия → применить 002 → число записей и ключевые значения те же, приложение работает.
+- **002** (для теста «миграция со старыми данными», сделана на шаге 7): `ALTER TABLE profiles ADD dependents INT NOT NULL DEFAULT 0 CHECK (dependents BETWEEN 0 AND 20)`; `ALTER TABLE country_indicators ADD min_income_usd NUMERIC(12,2) CHECK (min_income_usd >= 0)`. Старые записи остаются, `dependents = 0`, `min_income_usd = NULL` («условия по доходу нет»). `dependents` хранится и возвращается API, но в формулу оценки пока не входит.
+- **003** (шаг 7): индекс `assessments_history_idx` под историю оценок (см. «Индекс»). Отдельной миграцией, чтобы состояние «до индекса» оставалось воспроизводимым для `EXPLAIN`.
+- Проверка (автоматическая, `tests/test_migration_002.py`): БД после 001 заполнена данными → копия (`CREATE DATABASE ... TEMPLATE`) → применить 002 к копии → число строк и все старые значения всех таблиц те же, оригинал не тронут, приложение читает старые профили и оценки со старыми снимками, ошибка в середине миграции откатывает её целиком.
 
 ### Индекс
-- Частый запрос: «оценки пользователя по стране, новые сверху» (`WHERE user_id=? AND country_id=? ORDER BY created_at DESC`). Индекс `(user_id, country_id, created_at DESC)`. Показать `EXPLAIN ANALYZE` до и после на данных ≥ 10 000 строк и объяснить решение.
+- Частый запрос: история оценок пользователя, новые сверху, **постранично** (`WHERE user_id=? [AND country_id=?] AND archived_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 50`). Выбран индекс `(user_id, created_at DESC, id DESC) WHERE archived_at IS NULL` (миграция 003).
+- Решение принято по измерениям (`scripts/explain_history.py`, итог в `docs/EXPLAIN.md`, 150 000 оценок): индекс из первой редакции ТЗ `(user_id, country_id, created_at DESC)` ускоряет только запросы по стране, а основной вид «вся история» не ускоряет; выбранный индекс покрывает оба вида (страна просто фильтрует строки, уже прочитанные по индексу). Индекс работает только вместе с `LIMIT`, поэтому `GET /assessments` стал постраничным (`limit` по умолчанию 50, не больше 200; `offset`).
 
 ## 5. Правила оценки (учебные)
 
@@ -112,7 +114,7 @@ runway_months   = savings / monthly_cost
 - `shortfall = 0` → `months_to_ready = 0`, даже если человек сейчас не откладывает.
 - `months_to_ready` округляется вверх.
 - Расчёт ведётся в `Decimal`, округление до сотых только в итоговых числах.
-- `min_income_usd` для правила `entry` появится в миграции 002; до неё это условие не срабатывает.
+- `min_income_usd` для правила `entry` добавлен миграцией 002: `visa_required` и ожидаемый доход ниже `min_income_usd` → `fail` (ровно столько же → не `fail`).
 - `residence_status` в расчёте пока не участвует.
 
 ## 6. Функциональные требования
@@ -128,7 +130,7 @@ runway_months   = savings / monthly_cost
 | F7 | Сравнение стран: таблица «страна, вердикт, нехватка, месяцев до готовности», сортировка | Строится по 6 странам для выбранного профиля |
 | F8 | Ошибки и загрузка в UI | См. раздел 7 |
 
-API (все, кроме `/auth/*` и `/health`, требуют токен): `/auth/register`, `/auth/login`, `/me`, `/profiles` (GET, POST), `/profiles/{id}` (GET, PUT, DELETE), `/countries` (GET, POST*), `/countries/{id}/indicators` (GET, POST*), `/assessments/preview`, `/assessments` (GET, POST), `/assessments/{id}` (GET, DELETE), `/compare?profile_id=&expected_income_usd=`. (* только admin)
+API (все, кроме `/auth/*` и `/health`, требуют токен): `/auth/register`, `/auth/login`, `/me`, `/profiles` (GET, POST), `/profiles/{id}` (GET, PUT, DELETE), `/countries` (GET, POST*), `/countries/{id}/indicators` (GET, POST*), `/assessments/preview`, `/assessments` (GET с `limit`, `offset`, `country_id`; POST), `/assessments/{id}` (GET, DELETE), `/compare?profile_id=&expected_income_usd=`. (* только admin)
 
 ## 7. Интерфейс
 

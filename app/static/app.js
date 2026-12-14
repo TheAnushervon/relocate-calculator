@@ -371,6 +371,7 @@ async function pageProfiles() {
       diploma_recognized: h("input", { type: "checkbox", checked: v.diploma_recognized }),
       criminal_record: h("input", { type: "checkbox", checked: v.criminal_record }),
       target_runway_months: intInput(v.target_runway_months ?? 6),
+      dependents: intInput(v.dependents ?? 0),
     };
     const errorBox = h("div", { class: "form-error", role: "alert" });
     const submit = h("button", { type: "submit", class: "btn primary" }, "Сохранить профиль");
@@ -393,7 +394,7 @@ async function pageProfiles() {
         if (m === null) local[k] = "Введите сумму числом, до 2 знаков после запятой (например, 2500 или 2500,50)";
         else body[k] = m;
       }
-      for (const k of ["age", "experience_years", "target_runway_months"]) {
+      for (const k of ["age", "experience_years", "target_runway_months", "dependents"]) {
         const n = parseIntStrict(f[k].value);
         if (n === null) local[k] = "Введите целое число";
         else body[k] = n;
@@ -429,6 +430,7 @@ async function pageProfiles() {
         field({ label: "Гражданство (код страны из 2 букв)", name: "citizenship", input: f.citizenship, hint: "TJ для Таджикистана" }),
         field({ label: "Статус пребывания сейчас", name: "residence_status", input: f.residence_status }),
         field({ label: "Запас на сколько месяцев нужен, мес.", name: "target_runway_months", input: f.target_runway_months, hint: "От 1 до 36" }),
+        field({ label: "Иждивенцы, человек", name: "dependents", input: f.dependents, hint: "От 0 до 20. Сохраняется в профиле, в расчёт пока не входит" }),
         field({ label: "Диплом признан в стране назначения", name: "diploma_recognized", input: f.diploma_recognized, check: true }),
         field({ label: "Есть судимость", name: "criminal_record", input: f.criminal_record, check: true })),
       h("div", { class: "actions" }, submit,
@@ -576,21 +578,40 @@ async function pageHistory() {
   const list = h("div");
   const detail = h("div");
 
-  async function load() {
-    const q = filter.value ? `?country_id=${encodeURIComponent(filter.value)}` : "";
+  const PAGE = 50;
+  let shown = [];        // оценки, которые уже на экране
+  let hasMore = false;   // есть ли ещё (запрашиваем на одну больше страницы, чтобы это узнать)
+
+  function drawList() {
+    if (!shown.length) { setChildren(list, h("p", { class: "muted" }, "Сохранённых оценок пока нет.")); return; }
+    const rowOf = (r) => h("tr", {},
+      h("td", {}, dateText(r.created_at)), h("td", {}, r.country_code), h("td", {}, verdictBadge(r.verdict)),
+      h("td", { class: "num" }, money(r.expected_income_usd)), h("td", { class: "num" }, money(r.shortfall_usd)),
+      h("td", {}, monthsText(r.months_to_ready)),
+      h("td", {}, h("div", { class: "actions" },
+        h("button", { type: "button", class: "btn small", onclick: () => open(r.id) }, "Открыть"),
+        h("button", { type: "button", class: "btn small danger", "aria-label": `В архив оценку №${r.id}`, onclick: (e) => archive(r, e.currentTarget) }, "В архив"))));
+    const head = h("thead", {}, h("tr", {}, h("th", {}, "Дата"), h("th", {}, "Страна"), h("th", {}, "Итог"),
+      h("th", { class: "num" }, "Доход"), h("th", { class: "num" }, "Не хватает"), h("th", {}, "До готовности"), h("th", {}, "")));
+    const more = hasMore
+      ? h("div", { class: "actions" }, h("button", { type: "button", class: "btn", id: "more", onclick: (e) => withButton(e.currentTarget, "Загружаем…", () => load(true)) }, "Показать ещё"))
+      : null;
+    setChildren(list, h("div", { class: "table-wrap" }, h("table", {}, head, h("tbody", {}, shown.map(rowOf)))),
+      h("p", { class: "muted" }, `Показано оценок: ${shown.length}${hasMore ? " (есть ещё)" : ""}`), more);
+  }
+
+  async function load(append = false) {
+    const q = new URLSearchParams({ limit: String(PAGE + 1), offset: String(append ? shown.length : 0) });
+    if (filter.value) q.set("country_id", filter.value);
     let rows;
-    try { rows = await api(`/assessments${q}`); } catch (err) { setChildren(list, h("div", { class: "form-error", role: "alert" }, err.message)); return; }
-    if (!rows.length) { setChildren(list, h("p", { class: "muted" }, "Сохранённых оценок пока нет.")); return; }
-    setChildren(list, h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, h("th", {}, "Дата"), h("th", {}, "Страна"), h("th", {}, "Итог"),
-        h("th", { class: "num" }, "Доход"), h("th", { class: "num" }, "Не хватает"), h("th", {}, "До готовности"), h("th", {}, ""))),
-      h("tbody", {}, rows.map((r) => h("tr", {},
-        h("td", {}, dateText(r.created_at)), h("td", {}, r.country_code), h("td", {}, verdictBadge(r.verdict)),
-        h("td", { class: "num" }, money(r.expected_income_usd)), h("td", { class: "num" }, money(r.shortfall_usd)),
-        h("td", {}, monthsText(r.months_to_ready)),
-        h("td", {}, h("div", { class: "actions" },
-          h("button", { type: "button", class: "btn small", onclick: () => open(r.id) }, "Открыть"),
-          h("button", { type: "button", class: "btn small danger", "aria-label": `В архив оценку №${r.id}`, onclick: (e) => archive(r, e.currentTarget) }, "В архив")))))))));
+    try { rows = await api(`/assessments?${q}`); } catch (err) {
+      if (append) { toast(err.message, "error"); return; }   // уже показанное не стираем
+      setChildren(list, h("div", { class: "form-error", role: "alert" }, err.message));
+      return;
+    }
+    hasMore = rows.length > PAGE;
+    shown = (append ? shown : []).concat(rows.slice(0, PAGE));
+    drawList();
   }
 
   async function open(id) {
@@ -618,16 +639,16 @@ async function pageHistory() {
   async function archive(r, btn) {
     if (!confirm(`Перенести оценку №${r.id} в архив?`)) return;
     await withButton(btn, "…", async () => {
-      try { await api(`/assessments/${r.id}`, { method: "DELETE" }); setChildren(detail); toast("Оценка перенесена в архив", "ok"); await load(); }
+      try { await api(`/assessments/${r.id}`, { method: "DELETE" }); setChildren(detail); toast("Оценка перенесена в архив", "ok"); await load(false); }
       catch (err) { toast(err.message, "error"); }
     });
   }
 
-  filter.addEventListener("change", load);
+  filter.addEventListener("change", () => load(false));   // не передавать событие в load: оно сошло бы за «показать ещё»
   setChildren(view, h("h1", {}, "История оценок"),
     h("div", { class: "card" }, h("div", { class: "row" }, field({ label: "Показать оценки по стране", name: "country_filter", input: filter })), list),
     detail);
-  await load();
+  await load(false);
 }
 
 // ---------------------------------------------------------------- сравнение
@@ -752,7 +773,7 @@ async function pageCountries() {
       cost_living_usd: moneyInput(""), rent_1br_usd: moneyInput(""), avg_net_salary_usd: moneyInput(""),
       tax_rate_pct: moneyInput(""),
       entry_type: selectInput(Object.entries(ENTRY), "visa_free"),
-      visa_free_days: intInput(""), min_savings_usd: moneyInput(""),
+      visa_free_days: intInput(""), min_savings_usd: moneyInput(""), min_income_usd: moneyInput(""),
       note: textInput(""), source_url: textInput("", { placeholder: "https://www.numbeo.com/..." }),
     };
     const errorBox = h("div", { class: "form-error", role: "alert" });
@@ -770,6 +791,7 @@ async function pageCountries() {
         const m = parseMoney(f[k].value);
         if (m === null) local[k] = "Введите число, до 2 знаков после запятой"; else body[k] = m;
       }
+      if (f.min_income_usd.value.trim()) { const m = parseMoney(f.min_income_usd.value); if (m === null) local.min_income_usd = "Введите число"; else body.min_income_usd = m; }
       if (f.min_savings_usd.value.trim()) { const m = parseMoney(f.min_savings_usd.value); if (m === null) local.min_savings_usd = "Введите число"; else body.min_savings_usd = m; }
       if (body.entry_type === "visa_free") {
         const d = parseIntStrict(f.visa_free_days.value);
@@ -799,6 +821,7 @@ async function pageCountries() {
         field({ label: "Въезд для вашего паспорта", name: "entry_type", input: f.entry_type }),
         daysField,
         field({ label: "Минимальные сбережения для визы, USD", name: "min_savings_usd", input: f.min_savings_usd, hint: "Если требуется" }),
+        field({ label: "Минимальный доход для визы, USD в месяц", name: "min_income_usd", input: f.min_income_usd, hint: "Если требуется; сравнивается с ожидаемым доходом" }),
         field({ label: "Примечание", name: "note", input: f.note }),
         field({ label: "Ссылка на источник", name: "source_url", input: f.source_url })),
       h("div", { class: "actions" }, submit));

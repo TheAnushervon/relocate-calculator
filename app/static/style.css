@@ -54,6 +54,7 @@ h2 { font-size: 18px; margin: 0 0 12px; }
 .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
 .row > * { flex: 1 1 180px; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+td .actions { margin-top: 0; }   /* в таблицах кнопки на одной линии с текстом строки */
 
 /* ---------- индикатор загрузки и уведомления ---------- */
 .busy {
