@@ -359,3 +359,109 @@ def test_no_technical_garbage_on_any_screen(page, db):
     page.get_by_role("row", name="Базовый").get_by_role("button", name="Изменить").click()
     page.get_by_role("button", name="Сохранить профиль").wait_for()
     assert "null" not in page.locator("main").inner_text()
+
+
+# ---------------------------------------------------------------- шаг 7: постраничная история и новые поля
+
+def bulk_assessments(db, n):
+    """n готовых оценок разных дат прямо в БД (через интерфейс столько не создать быстро)."""
+    db.execute(
+        "INSERT INTO assessments (user_id, profile_id, country_id, indicator_id, expected_income_usd, profile_snapshot, indicators_snapshot, "
+        "verdict, shortfall_usd, months_to_ready, idempotency_key, created_at) "
+        "SELECT p.user_id, p.id, i.country_id, i.id, 1000 + g, '{}'::jsonb, '{}'::jsonb, 'ready', 0, 0, 'bulk-' || g, now() - (g || ' minutes')::interval "
+        "FROM profiles p, country_indicators i, generate_series(1, %s) g", (n,))
+
+
+def history_rows(page):
+    return page.locator("main table tbody tr")
+
+
+def test_history_loads_by_pages_without_duplicates(page, db):
+    prepare_world(page, db)
+    bulk_assessments(db, 70)                                                    # 70 новых + 0 через интерфейс
+    go(page, "История")
+    page.get_by_role("button", name="Показать ещё").wait_for()
+    assert history_rows(page).count() == 50
+    assert "Показано оценок: 50" in page.locator("main").inner_text()
+    page.get_by_role("button", name="Показать ещё").click()
+    page.get_by_text("Показано оценок: 70").wait_for()
+    assert history_rows(page).count() == 70
+    assert page.get_by_role("button", name="Показать ещё").count() == 0         # больше нет, кнопка исчезла
+    incomes = [r.locator("td").nth(3).inner_text() for r in history_rows(page).all()]
+    assert len(set(incomes)) == 70                                              # строки не повторяются (доходы все разные)
+
+
+def test_history_exactly_one_page_has_no_more_button(page, db):
+    prepare_world(page, db)
+    bulk_assessments(db, 50)
+    go(page, "История")
+    page.get_by_text("Показано оценок: 50").wait_for()
+    assert page.get_by_role("button", name="Показать ещё").count() == 0         # ровно страница: «ещё» нет (запрос на одну больше)
+
+
+def test_failed_show_more_keeps_the_list_and_shows_error(page, db):
+    prepare_world(page, db)
+    bulk_assessments(db, 60)
+    go(page, "История")
+    page.get_by_role("button", name="Показать ещё").wait_for()
+    page.route("**/assessments?*offset=50*", lambda r: r.abort())
+    page.get_by_role("button", name="Показать ещё").click()
+    page.get_by_text("Ответ от сервера не получен").wait_for()
+    assert history_rows(page).count() == 50                                     # уже показанное не стёрлось
+    assert page.get_by_role("button", name="Показать ещё").is_enabled()         # можно повторить
+    page.unroute("**/assessments?*offset=50*")
+    page.get_by_role("button", name="Показать ещё").click()
+    page.get_by_text("Показано оценок: 60").wait_for()
+
+
+def test_history_filter_resets_paging(page, db):
+    prepare_world(page, db)
+    bulk_assessments(db, 60)
+    go(page, "История")
+    page.get_by_role("button", name="Показать ещё").click()
+    page.get_by_text("Показано оценок: 60").wait_for()
+    page.get_by_label("Показать оценки по стране").select_option(label="Казахстан")
+    page.get_by_text("Показано оценок: 50").wait_for()                          # фильтр начал список с первой страницы
+    page.get_by_label("Показать оценки по стране").select_option(label="Грузия")
+    page.get_by_text("Сохранённых оценок пока нет").wait_for()
+
+
+def test_dependents_field_in_profile_form(page, db):
+    ui_register(page)
+    page.get_by_role("button", name="Новый профиль").click()
+    fill_profile(page)
+    assert page.get_by_label("Иждивенцы").input_value() == "0"
+    page.get_by_label("Иждивенцы").fill("два")
+    page.get_by_role("button", name="Сохранить профиль").click()
+    assert page.locator("[data-field='dependents'] .err").inner_text() != ""
+    assert count(db, "profiles") == 0
+    page.get_by_label("Иждивенцы").fill("21")
+    page.get_by_role("button", name="Сохранить профиль").click()
+    page.locator("[data-field='dependents'] .err").filter(has_text="Не больше").wait_for()   # ошибку сервера видно у поля
+    page.get_by_label("Иждивенцы").fill("2")
+    page.get_by_role("button", name="Сохранить профиль").click()
+    page.get_by_text("Профиль сохранён").wait_for()
+    assert db.execute("SELECT dependents FROM profiles").fetchone()[0] == 2
+
+
+def test_min_income_for_visa_reaches_the_result_screen(page, db):
+    prepare_world(page, db)
+    go(page, "Страны")
+    page.get_by_role("heading", name="Добавить показатели страны (администратор)").wait_for()
+    page.get_by_label("Страна", exact=True).first.select_option(label="Швейцария")
+    page.get_by_label("Въезд для вашего паспорта").select_option(label="Нужна виза")
+    page.get_by_label("Стоимость жизни одного человека").fill("500")
+    page.get_by_label("Аренда 1-комнатной").fill("500")
+    page.get_by_label("Средняя зарплата").fill("6000")
+    page.get_by_label("Ставка налога").fill("0")
+    page.get_by_label("Минимальный доход для визы").fill("4 000")
+    page.get_by_label("Ссылка на источник").fill("https://www.numbeo.com/cost-of-living/country_result.jsp?country=Switzerland")
+    page.get_by_role("button", name="Сохранить показатели").click()
+    page.get_by_role("row").filter(has_text="Швейцария").filter(has_text="Нужна виза").wait_for()   # тост от прошлого сохранения ещё мог висеть
+    assert float(db.execute("SELECT min_income_usd FROM country_indicators WHERE entry_type = 'visa_required'").fetchone()[0]) == 4000
+    go(page, "Оценка")
+    page.get_by_label("Страна").select_option(label="Швейцария (CH)")
+    page.get_by_label("Ожидаемый доход").fill("3000")
+    page.get_by_role("button", name="Рассчитать (без сохранения)").click()
+    page.get_by_text("доход меньше требуемых").wait_for()                       # причина отказа по въезду видна человеку
+    assert page.locator("#result li", has_text="Въезд").locator(".badge.fail").count() == 1
