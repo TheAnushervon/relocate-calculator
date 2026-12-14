@@ -41,11 +41,11 @@ IdempotencyKey = Annotated[
 
 PROFILE_COLS = (
     "id, name, net_income_usd, savings_usd, monthly_expenses_usd, profession, experience_years, age, "
-    "languages, citizenship, residence_status, diploma_recognized, criminal_record, target_runway_months"
+    "languages, citizenship, residence_status, diploma_recognized, criminal_record, target_runway_months, dependents"
 )
 IND_COLS = (
     "id, country_id, collected_at, cost_living_usd, rent_1br_usd, avg_net_salary_usd, tax_rate_pct, "
-    "entry_type, visa_free_days, min_savings_usd, note, source_url"
+    "entry_type, visa_free_days, min_savings_usd, min_income_usd, note, source_url"
 )
 
 
@@ -99,6 +99,7 @@ def compute_result(profile: dict, ind: dict, expected_income) -> AssessmentResul
             entry_type=ind["entry_type"],
             visa_free_days=ind["visa_free_days"],
             min_savings_usd=ind["min_savings_usd"],
+            min_income_usd=ind["min_income_usd"],
         ),
         expected_income,
     )
@@ -219,23 +220,35 @@ def create_assessment(
 
 # ---------- история ----------
 
+HISTORY_PAGE_SIZE = 50
+HISTORY_MAX_LIMIT = 200
+
+
+def history_sql(with_country: bool) -> str:
+    """Самый частый запрос приложения: история оценок пользователя, новые сверху, постранично.
+
+    Под него создан индекс assessments_history_idx (миграция 003): условие и порядок совпадают с индексом,
+    а LIMIT позволяет остановиться после первых строк. Тест tests/test_history_index.py проверяет план именно этого SQL.
+    """
+    return (
+        "SELECT a.id, a.country_id, c.code AS country_code, a.verdict, a.expected_income_usd, "
+        "a.shortfall_usd, a.months_to_ready, a.created_at FROM assessments a "
+        "JOIN countries c ON c.id = a.country_id WHERE a.user_id = %(user_id)s AND a.archived_at IS NULL"
+        + (" AND a.country_id = %(country_id)s" if with_country else "")
+        + " ORDER BY a.created_at DESC, a.id DESC LIMIT %(limit)s OFFSET %(offset)s"
+    )
+
+
 @router.get("", response_model=list[AssessmentSummary])
 def list_assessments(
     user: CurrentUser, conn: Conn,
     country_id: Annotated[int | None, Query(ge=1, le=BIGINT_MAX)] = None,
+    limit: Annotated[int, Query(ge=1, le=HISTORY_MAX_LIMIT, description="Сколько оценок вернуть")] = HISTORY_PAGE_SIZE,
+    offset: Annotated[int, Query(ge=0, le=1_000_000, description="Сколько самых новых пропустить")] = 0,
 ):
-    """Свои оценки, новые сверху; необязательный фильтр по стране."""
-    sql = (
-        "SELECT a.id, a.country_id, c.code AS country_code, a.verdict, a.expected_income_usd, "
-        "a.shortfall_usd, a.months_to_ready, a.created_at FROM assessments a "
-        "JOIN countries c ON c.id = a.country_id WHERE a.user_id = %s AND a.archived_at IS NULL"
-    )
-    params: list = [user["id"]]
-    if country_id is not None:
-        sql += " AND a.country_id = %s"
-        params.append(country_id)
-    sql += " ORDER BY a.created_at DESC, a.id DESC"
-    return conn.execute(sql, params).fetchall()
+    """Свои оценки, новые сверху, постранично (по умолчанию 50); необязательный фильтр по стране."""
+    params = {"user_id": user["id"], "country_id": country_id, "limit": limit, "offset": offset}
+    return conn.execute(history_sql(country_id is not None), params).fetchall()
 
 
 @router.get("/{assessment_id}", response_model=AssessmentOut)
