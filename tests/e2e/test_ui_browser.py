@@ -4,6 +4,7 @@
 а не падают: остальной набор от них не зависит.
 """
 import json
+import re
 import time
 
 import pytest
@@ -52,7 +53,9 @@ def ui_register(page, email="ui@example.com"):
     page.get_by_label("Пароль").fill(PASSWORD)
     page.get_by_role("button", name="Зарегистрироваться", exact=True).click()
     try:
-        page.get_by_role("heading", name="Профили").wait_for()
+        page.get_by_role("heading", name="Обзор").wait_for()            # после входа открывается «Обзор»
+        go(page, "Профили")                                              # дальше тесты работают со страницей «Профили»
+        page.get_by_role("heading", name="Профили", exact=True).wait_for()
     except Exception as e:                                               # при сбое показываем, что было на экране
         raise AssertionError(
             f"после регистрации нет страницы «Профили». URL={page.url}; на экране: {page.locator('main').inner_text()[:400]!r}; "
@@ -323,7 +326,7 @@ def test_no_horizontal_page_scroll_on_phone(browser, base_url, db, width):
     pg.goto(base_url + "/")
     pg.get_by_role("heading", name="Вход").wait_for()
     ui_register(pg)
-    for section in ("Профили", "Оценка", "История", "Сравнение", "Страны"):
+    for section in ("Обзор", "Профили", "Оценка", "История", "Сравнение", "Страны"):
         go(pg, section)
         pg.wait_for_timeout(300)
         overflow = pg.evaluate("document.documentElement.scrollWidth - window.innerWidth")
@@ -347,7 +350,7 @@ def test_no_technical_garbage_on_any_screen(page, db):
     prepare_world(page, db)
     page.get_by_role("button", name="Рассчитать и сохранить").click()
     page.get_by_text("Оценка сохранена").wait_for()
-    for section, heading in (("Профили", "Профили"), ("Оценка", "Оценка"), ("История", "История оценок"),
+    for section, heading in (("Обзор", "Обзор"), ("Профили", "Профили"), ("Оценка", "Оценка"), ("История", "История оценок"),
                              ("Сравнение", "Сравнение стран"), ("Страны", "Страны и показатели")):
         go(page, section)
         page.get_by_role("heading", name=heading, exact=True).wait_for()
@@ -449,7 +452,7 @@ def test_min_income_for_visa_reaches_the_result_screen(page, db):
     go(page, "Страны")
     page.get_by_role("heading", name="Добавить показатели страны (администратор)").wait_for()
     page.get_by_label("Страна", exact=True).first.select_option(label="Швейцария")
-    page.get_by_label("Въезд для вашего паспорта").select_option(label="Нужна виза")
+    page.get_by_label("Общее правило въезда").select_option(label="Нужна виза")
     page.get_by_label("Стоимость жизни одного человека").fill("500")
     page.get_by_label("Аренда 1-комнатной").fill("500")
     page.get_by_label("Средняя зарплата").fill("6000")
@@ -465,3 +468,71 @@ def test_min_income_for_visa_reaches_the_result_screen(page, db):
     page.get_by_role("button", name="Рассчитать (без сохранения)").click()
     page.get_by_text("доход меньше требуемых").wait_for()                       # причина отказа по въезду видна человеку
     assert page.locator("#result li", has_text="Въезд").locator(".badge.fail").count() == 1
+
+
+# ---------------------------------------------------------------- шаг 12: «Обзор», гражданство, условия въезда по гражданству
+
+WIKI = "https://en.wikipedia.org/wiki/Visa_requirements_for_"
+
+
+def seed_countries_with_entry_rules(db):
+    """Казахстан и Грузия с показателями; условия въезда по гражданствам TJ и RU (как в data/entry_rules.csv). Остальные страны без показателей."""
+    ids = {}
+    for code, name, cost, rent, salary in (("KZ", "Казахстан", 578, 332.9, 697.38), ("GE", "Грузия", 535, 363.86, 582.44)):
+        cid = db.execute("SELECT id FROM countries WHERE code = %s", (code,)).fetchone()[0]          # шесть стран уже есть в тестовой БД
+        db.execute("INSERT INTO country_indicators (country_id, collected_at, cost_living_usd, rent_1br_usd, avg_net_salary_usd, tax_rate_pct, "
+                   "entry_type, visa_free_days, source_url) VALUES (%s, '2026-12-18', %s, %s, %s, 12.5, 'visa_required', NULL, "
+                   "'https://wise.com/us/cost-of-living/test')", (cid, cost, rent, salary))
+        ids[code] = cid
+    for cit, code, days in (("TJ", "KZ", 30), ("RU", "KZ", 90), ("TJ", "GE", 365), ("RU", "GE", 365)):
+        db.execute("INSERT INTO entry_rules (country_id, citizenship, collected_at, entry_type, visa_free_days, source_url, note) "
+                   "VALUES (%s, %s, '2026-12-18', 'visa_free', %s, %s, 'тест')", (ids[code], cit, days, WIKI + ("Tajikistani" if cit == "TJ" else "Russian") + "_citizens"))
+
+
+def test_overview_one_screen_from_empty_account_to_saved_assessment(page, db):
+    seed_countries_with_entry_rules(db)
+    ui_register(page)
+    go(page, "Обзор")
+    page.get_by_text("Профилей пока нет").wait_for()
+    fill_profile(page, savings="8000", income="1500", expenses="600")
+    page.get_by_label("Гражданство").select_option(label="Таджикистан (TJ)")
+    page.get_by_role("button", name="Создать профиль и посмотреть страны").click()
+    page.locator(".country-card").first.wait_for()
+    assert page.locator(".country-card").count() == 6 and page.locator(".country-card.nodata").count() == 4   # все страны сразу, без «Сравнить»
+    assert page.locator("svg.chart").is_visible()                                  # столбики «Сколько остаётся в месяц»
+    assert page.locator("progress.bar").count() == 2
+    assert count(db, "profiles") == 1 and count(db, "assessments") == 0
+    page.locator(".country-card", has_text="Казахстан").click()
+    page.locator("#result").wait_for()
+    assert "Безвиз короче года" in page.locator("#result li", has_text="Въезд").inner_text()    # TJ -> KZ 30 дней
+    assert "Таджикистан" in page.locator("#result").inner_text()                    # указано, для какого гражданства условия въезда
+    page.get_by_label("Ожидаемый доход").fill("4000")                               # пересчёт без кнопки
+    page.get_by_text("Доход после налога в стране").wait_for()
+    page.locator("#result dd").filter(has_text=re.compile(r"3\s500,00")).first.wait_for()     # 4000 минус налог 12,5 % = 3 500
+    page.get_by_role("button", name="Сохранить оценку").click()
+    page.get_by_text("Оценка сохранена").wait_for()
+    assert count(db, "assessments") == 1
+    assert page.problems == []
+
+
+def test_citizenship_is_a_list_of_cis_countries_without_code_hint(page, db):
+    ui_register(page)
+    page.get_by_role("button", name="Новый профиль").click()
+    options = page.get_by_label("Гражданство").locator("option").all_inner_texts()
+    assert len(options) == 10 and "Таджикистан (TJ)" in options and "Россия (RU)" in options
+    assert page.get_by_text("TJ для Таджикистана").count() == 0
+    fill_profile(page)
+    page.get_by_label("Гражданство").select_option(label="Узбекистан (UZ)")
+    page.get_by_role("button", name="Сохранить профиль").click()
+    page.get_by_text("Профиль сохранён").wait_for()
+    assert db.execute("SELECT citizenship FROM profiles").fetchone()[0] == "UZ"
+
+
+def test_countries_page_shows_entry_rules_for_chosen_citizenship(page, db):
+    seed_countries_with_entry_rules(db)
+    ui_register(page)
+    go(page, "Страны")
+    page.get_by_role("row").filter(has_text="Казахстан").filter(has_text="30 дн.").wait_for()          # без профилей: TJ по умолчанию
+    page.get_by_label("Условия въезда для гражданства").select_option(label="Россия (RU)")
+    page.get_by_role("row").filter(has_text="Казахстан").filter(has_text="90 дн.").wait_for()
+    assert page.get_by_role("row").filter(has_text="Казахстан").get_by_role("link", name="ист.").count() == 1

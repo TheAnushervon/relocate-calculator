@@ -249,3 +249,24 @@ def test_country_without_rules_keeps_general_rule(app_client):
     assert r.status_code == 200
     item = next(i for i in r.json()["items"] if i["kind"] == "entry")
     assert item["value"] == 90 and r.json()["entry_source_url"] is None
+
+
+def test_entry_rules_endpoint_per_citizenship(app_client):
+    client, url = app_client
+    ids = {c["code"]: c["id"] for c in client.get("/countries").json()}
+    def modes(cit):
+        r = client.get("/countries/entry-rules", params={"citizenship": cit})
+        assert r.status_code == 200, r.text
+        return {row["country_id"]: row for row in r.json()}
+    md = modes("MD")
+    assert md[ids["DE"]]["mode"] == "rule" and md[ids["DE"]]["entry_type"] == "visa_free" and md[ids["DE"]]["visa_free_days"] == 90
+    assert md[ids["DE"]]["source_url"].endswith("Moldovan_citizens")
+    assert modes("TJ")[ids["DE"]]["entry_type"] == "visa_required"
+    assert modes("KZ")[ids["KZ"]]["entry_type"] == "citizen"
+    assert all(row["mode"] == "unknown" for row in modes("US").values())            # у шести стран правила есть, для US нет
+    with psycopg.connect(url, autocommit=True) as c:
+        c.execute("INSERT INTO countries (code, name) VALUES ('PT', 'Португалия')")
+    pt = next(c["id"] for c in client.get("/countries").json() if c["code"] == "PT")
+    assert modes("TJ")[pt]["mode"] == "general"                                     # у новой страны правил по гражданствам нет
+    assert client.get("/countries/entry-rules", params={"citizenship": "tj"}).status_code == 422
+    assert client.get("/countries/entry-rules").status_code == 422
