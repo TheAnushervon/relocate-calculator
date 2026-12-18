@@ -1,9 +1,9 @@
-"""Заполняет справочник стран (идемпотентно: повторный запуск ничего не дублирует).
+"""Заполняет справочник стран и показатели стран (идемпотентно: повторный запуск ничего не дублирует).
 
-Показатели стран (country_indicators) здесь НЕ создаются: их вносят вручную со страниц
-Numbeo с указанием source_url и даты (парсинг запрещён условиями Numbeo).
+Показатели берутся из data/country_indicators.csv (источник и дата в каждой строке; парсинг Numbeo не используется,
+значения внесены вручную и сверены, см. примечания в файле). Только страны: --no-indicators. Только показатели: scripts/load_indicators.py.
 
-Использование: python scripts/seed.py [--db URL]
+Использование: python scripts/seed.py [--db URL] [--no-indicators]
 """
 import argparse
 import os
@@ -12,6 +12,8 @@ from pathlib import Path
 
 import psycopg
 from dotenv import load_dotenv
+
+from load_indicators import DEFAULT_FILE, load, read_rows
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -29,6 +31,7 @@ def main() -> int:
     load_dotenv(ROOT / ".env")
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", default=os.environ.get("DATABASE_URL"))
+    parser.add_argument("--no-indicators", action="store_true", help="не загружать показатели стран из data/country_indicators.csv")
     args = parser.parse_args()
     if not args.db:
         print("Нет DATABASE_URL (см. .env.example)", file=sys.stderr)
@@ -43,6 +46,10 @@ def main() -> int:
                 )
         total = conn.execute("SELECT count(*) FROM countries").fetchone()[0]
     print(f"Страны в справочнике: {total}")
+    if not args.no_indicators and DEFAULT_FILE.exists():
+        with psycopg.connect(args.db) as conn:
+            stats = load(conn, read_rows(DEFAULT_FILE))
+        print(f"Показатели стран из data/country_indicators.csv: добавлено {stats['inserted']}, пропущено (уже есть) {stats['skipped']}")
     return 0
 
 
