@@ -161,15 +161,15 @@ def test_profile_crud_in_browser(page, db):
     fill_profile(page)
     page.get_by_role("button", name="Сохранить профиль").click()
     page.get_by_text("Профиль сохранён").wait_for()
-    row = page.get_by_role("row", name="Базовый")
+    row = page.get_by_role("article", name="Базовый")
     assert "8 000,50" in row.inner_text().replace("\xa0", " ")                                       # «8 000,50» понят как 8000.50
     assert str(db.execute("SELECT savings_usd FROM profiles").fetchone()[0]) == "8000.50"
     row.get_by_role("button", name="Изменить").click()
     page.get_by_label("Название профиля").fill("Переименован")
     page.get_by_role("button", name="Сохранить профиль").click()
-    page.get_by_role("row", name="Переименован").wait_for()
+    page.get_by_role("article", name="Переименован").wait_for()
     page.once("dialog", lambda d: d.accept())
-    page.get_by_role("row", name="Переименован").get_by_role("button", name="В архив").click()
+    page.get_by_role("article", name="Переименован").get_by_role("button", name="В архив").click()
     page.get_by_text("Профилей пока нет").wait_for()
     assert db.execute("SELECT archived_at IS NOT NULL FROM profiles").fetchone()[0] is True   # не удалён физически
     assert page.problems == []
@@ -181,8 +181,8 @@ def test_user_text_is_rendered_as_text_not_html(page, db):
     fill_profile(page, name="<img src=x onerror=\"window.__xss=1\">")
     page.get_by_role("button", name="Сохранить профиль").click()
     page.get_by_text("Профиль сохранён").wait_for()
-    page.locator("td", has_text="<img src=x").wait_for()                          # имя показано буквально, как текст
-    assert page.locator("td", has_text="<img src=x").count() == 1
+    page.locator(".profile-card h3", has_text="<img src=x").wait_for()            # имя показано буквально, как текст
+    assert page.locator(".profile-card h3", has_text="<img src=x").count() == 1
     assert page.locator("main img").count() == 0
     assert page.evaluate("window.__xss") is None
 
@@ -359,7 +359,7 @@ def test_no_technical_garbage_on_any_screen(page, db):
         for bad in ("null", "undefined", "NaN", "[object", "Infinity"):
             assert bad not in text, f"на экране «{section}» найден технический мусор: {bad!r}"
     go(page, "Профили")
-    page.get_by_role("row", name="Базовый").get_by_role("button", name="Изменить").click()
+    page.get_by_role("article", name="Базовый").get_by_role("button", name="Изменить").click()
     page.get_by_role("button", name="Сохранить профиль").wait_for()
     assert "null" not in page.locator("main").inner_text()
 
@@ -460,7 +460,7 @@ def test_min_income_for_visa_reaches_the_result_screen(page, db):
     page.get_by_label("Минимальный доход для визы").fill("4 000")
     page.get_by_label("Ссылка на источник").fill("https://www.numbeo.com/cost-of-living/country_result.jsp?country=Switzerland")
     page.get_by_role("button", name="Сохранить показатели").click()
-    page.get_by_role("row").filter(has_text="Швейцария").filter(has_text="Нужна виза").wait_for()   # тост от прошлого сохранения ещё мог висеть
+    page.get_by_role("article").filter(has_text="Швейцария").filter(has_text="Нужна виза").wait_for()   # тост от прошлого сохранения ещё мог висеть
     assert float(db.execute("SELECT min_income_usd FROM country_indicators WHERE entry_type = 'visa_required'").fetchone()[0]) == 4000
     go(page, "Оценка")
     page.get_by_label("Страна").select_option(label="Швейцария (CH)")
@@ -532,7 +532,7 @@ def test_countries_page_shows_entry_rules_for_chosen_citizenship(page, db):
     seed_countries_with_entry_rules(db)
     ui_register(page)
     go(page, "Страны")
-    page.get_by_role("row").filter(has_text="Казахстан").filter(has_text="30 дн.").wait_for()          # без профилей: TJ по умолчанию
+    page.get_by_role("article").filter(has_text="Казахстан").filter(has_text="30 дн.").wait_for()          # без профилей: TJ по умолчанию
     page.get_by_label("Условия въезда для гражданства").select_option(label="Россия (RU)")
-    page.get_by_role("row").filter(has_text="Казахстан").filter(has_text="90 дн.").wait_for()
-    assert page.get_by_role("row").filter(has_text="Казахстан").get_by_role("link", name="ист.").count() == 1
+    page.get_by_role("article").filter(has_text="Казахстан").filter(has_text="90 дн.").wait_for()
+    assert page.get_by_role("article").filter(has_text="Казахстан").get_by_role("link", name="ист.").count() == 1

@@ -92,7 +92,7 @@ erDiagram
 
 | Что | Команда | Результат |
 |---|---|---|
-| все автотесты (используют только `relocate_test`) | `python -m pytest -q` | 369 passed |
+| все автотесты (используют только `relocate_test`) | `python -m pytest -q` | 370 passed |
 | только браузерные (настоящий Chrome через Playwright; без Chrome пропускаются) | `python -m pytest -q tests/e2e` | 26 passed |
 | 8 обязательных тест-кейсов T1–T8 с протоколами | `python scripts/run_test_cases.py --browser` | 8 из 8, протоколы в `docs/tests/` |
 

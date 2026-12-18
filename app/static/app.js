@@ -70,6 +70,10 @@ const flag = (code) => (/^[A-Z]{2}$/.test(code || "") ? String.fromCodePoint(...
 const citizenshipName = (code) => (CITIZENSHIPS.find((c) => c[0] === code) || [code, code])[1];
 const RESIDENCE = { none: "Нет", student: "Студент", work_permit: "Разрешение на работу", residence_permit: "Вид на жительство" };
 
+/** Заголовок страницы: h1 + короткое пояснение, что здесь делать. */
+const pageHead = (title, sub) => h("div", { class: "page-head" }, h("h1", {}, title), sub ? h("p", { class: "muted" }, sub) : null);
+const chip = (text) => h("span", { class: "chip static" }, text);
+
 const verdictBadge = (v) => h("span", { class: `badge ${v || "none"}` }, VERDICT[v] || "Нет данных");
 
 // ---------------------------------------------------------------- уведомления и индикатор загрузки
@@ -296,8 +300,10 @@ function pageLogin() {
 
   switcher.addEventListener("click", () => { mode = mode === "login" ? "register" : "login"; applyMode(); });
   applyMode();
-  setChildren(view, h("div", { class: "card narrow" }, title,
-    flash ? h("div", { class: "notice" }, flash) : null, form));
+  setChildren(view,
+    h("div", { class: "hero narrow-hero" }, h("p", { class: "lead" }, "🌍 Релокейт-калькулятор"),
+      h("p", {}, "Хватит ли денег, виз и условий для переезда? Сравните страны за минуту.")),
+    h("div", { class: "card narrow" }, title, flash ? h("div", { class: "notice" }, flash) : null, form));
   email.focus();
 }
 
@@ -537,7 +543,7 @@ function quickProfileCard() {
 
 async function pageProfiles() {
   const holder = h("div");
-  setChildren(view, h("h1", {}, "Профили"), holder);
+  setChildren(view, pageHead("Профили", "Кто переезжает: доход, сбережения, расходы и цель по запасу. Заполняется один раз, потом профиль выбирается на «Обзоре»."), holder);
   let editing = null; // null | "new" | id
 
   async function refresh() {
@@ -546,25 +552,25 @@ async function pageProfiles() {
   }
 
   function draw(profiles) {
-    const rows = profiles.map((p) => h("tr", {},
-      h("td", {}, p.name),
-      h("td", { class: "num" }, money(p.net_income_usd)),
-      h("td", { class: "num" }, money(p.savings_usd)),
-      h("td", { class: "num" }, money(p.monthly_expenses_usd)),
-      h("td", {}, `${p.age}`),
-      h("td", {}, `${p.target_runway_months} мес.`),
-      h("td", {}, h("div", { class: "actions" },
+    const cards = profiles.map((p) => h("article", { class: "profile-card", "aria-label": `Профиль ${p.name}` },
+      h("div", { class: "top" }, h("h3", {}, p.name), chip(`${flag(p.citizenship)} ${citizenshipName(p.citizenship)}`)),
+      h("dl", { class: "facts compact" }, [
+        ["Доход в месяц", money(p.net_income_usd)],
+        ["Расходы в месяц", money(p.monthly_expenses_usd)],
+        ["Откладываю в месяц", money(p.net_income_usd - p.monthly_expenses_usd)],
+        ["Сбережения", money(p.savings_usd)],
+      ].map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, v)))),
+      h("div", { class: "chips" }, chip(`Возраст ${p.age}`), chip(`Запас на ${p.target_runway_months} мес.`),
+        p.profession ? chip(p.profession) : null),
+      h("div", { class: "actions" },
         h("button", { type: "button", class: "btn small", onclick: () => { editing = p; draw(profiles); } }, "Изменить"),
-        h("button", { type: "button", class: "btn small danger", "aria-label": `В архив: ${p.name}`, onclick: (e) => archive(p, e.currentTarget) }, "В архив")))));
+        h("button", { type: "button", class: "btn small danger", "aria-label": `В архив: ${p.name}`, onclick: (e) => archive(p, e.currentTarget) }, "В архив"))));
 
-    setChildren(holder, 
-      h("div", { class: "card" },
-        h("div", { class: "actions" }, h("button", { type: "button", class: "btn primary", onclick: () => { editing = "new"; draw(profiles); } }, "Новый профиль")),
-        profiles.length
-          ? h("div", { class: "table-wrap" }, h("table", {},
-              h("thead", {}, h("tr", {}, ["Название", "Доход в месяц", "Сбережения", "Расходы в месяц", "Возраст", "Цель: запас на"].map((t, i) => h("th", { class: i >= 1 && i <= 3 ? "num" : "" }, t)), h("th", {}, ""))),
-              h("tbody", {}, rows)))
-          : h("p", { class: "muted" }, "Профилей пока нет. Создайте первый: он нужен для оценки.")),
+    setChildren(holder,
+      h("div", { class: "actions top-actions" }, h("button", { type: "button", class: "btn primary", onclick: () => { editing = "new"; draw(profiles); } }, "Новый профиль")),
+      profiles.length
+        ? h("div", { class: "profile-grid" }, cards)
+        : h("div", { class: "card" }, h("p", { class: "muted" }, "Профилей пока нет. Создайте первый: он нужен для оценки (или сделайте это сразу на «Обзоре»).")),
       editing ? profileForm(editing === "new" ? null : editing, profiles) : null);
   }
 
@@ -674,7 +680,7 @@ function resultBlock({ verdict, facts, items, source, entrySource }) {
     h("dl", { class: "facts" }, facts.map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, v)))),
     h("ul", { class: "items" }, items.map((i) => h("li", { class: i.status },
       h("div", { class: "head" },
-        h("span", { class: "kind" }, `${KIND_ICON[i.kind] || ""} ${KIND[i.kind] || i.kind}`),
+        h("span", { class: "kind" }, h("span", { class: "icon" }, KIND_ICON[i.kind] || ""), h("span", { class: "label" }, KIND[i.kind] || i.kind)),
         h("span", { class: `badge ${i.status}` }, STATUS[i.status] || i.status)),
       h("span", { class: "note" }, i.note)))),
     source ? h("p", { class: "muted" }, "Показатели страны на ", source.date, ". Источник: ", safeLink(source.url, "ссылка")) : null,
@@ -689,10 +695,10 @@ const snapEntrySource = (snap) => {
 const entrySourceOf = (r) => (r.entry_source_url ? { url: r.entry_source_url, date: r.entry_collected_at, citizenship: r.entry_citizenship } : null);
 
 async function pageAssess() {
-  setChildren(view, h("h1", {}, "Оценка"), h("div", { class: "card" }, "Загрузка…"));
+  setChildren(view, pageHead("Оценка", "Подробный расчёт одной страны для выбранного профиля. С сохранением в историю."), h("div", { class: "card" }, "Загрузка…"));
   const [profiles, countries] = await Promise.all([api("/profiles"), api("/countries")]);
   if (!profiles.length) {
-    setChildren(view, h("h1", {}, "Оценка"),
+    setChildren(view, pageHead("Оценка", "Подробный расчёт одной страны для выбранного профиля. С сохранением в историю."),
       h("div", { class: "card" }, h("p", {}, "Для оценки нужен профиль."), h("a", { class: "btn primary", href: "#/profiles" }, "Создать профиль")));
     return;
   }
@@ -800,13 +806,13 @@ async function pageAssess() {
     });
   });
 
-  setChildren(view, h("h1", {}, "Оценка"), form, out);
+  setChildren(view, pageHead("Оценка", "Подробный расчёт одной страны для выбранного профиля. С сохранением в историю."), form, out);
 }
 
 // ---------------------------------------------------------------- история
 
 async function pageHistory() {
-  setChildren(view, h("h1", {}, "История оценок"), h("div", { class: "card" }, "Загрузка…"));
+  setChildren(view, pageHead("История оценок", "Сохранённые оценки: что считали, когда и для какого профиля."), h("div", { class: "card" }, "Загрузка…"));
   const countries = await api("/countries");
   const filter = selectInput([["", "Все страны"], ...countries.map((c) => [c.id, c.name])], "");
   const list = h("div");
@@ -819,7 +825,7 @@ async function pageHistory() {
   function drawList() {
     if (!shown.length) { setChildren(list, h("p", { class: "muted" }, "Сохранённых оценок пока нет.")); return; }
     const rowOf = (r) => h("tr", {},
-      h("td", {}, dateText(r.created_at)), h("td", {}, r.country_code), h("td", {}, verdictBadge(r.verdict)),
+      h("td", {}, dateText(r.created_at)), h("td", {}, `${flag(r.country_code)} ${r.country_code}`), h("td", {}, verdictBadge(r.verdict)),
       h("td", { class: "num" }, money(r.expected_income_usd)), h("td", { class: "num" }, money(r.shortfall_usd)),
       h("td", {}, monthsText(r.months_to_ready)),
       h("td", {}, h("div", { class: "actions" },
@@ -879,7 +885,7 @@ async function pageHistory() {
   }
 
   filter.addEventListener("change", () => load(false));   // не передавать событие в load: оно сошло бы за «показать ещё»
-  setChildren(view, h("h1", {}, "История оценок"),
+  setChildren(view, pageHead("История оценок", "Сохранённые оценки: что считали, когда и для какого профиля."),
     h("div", { class: "card" }, h("div", { class: "row" }, field({ label: "Показать оценки по стране", name: "country_filter", input: filter })), list),
     detail);
   await load(false);
@@ -888,10 +894,10 @@ async function pageHistory() {
 // ---------------------------------------------------------------- сравнение
 
 async function pageCompare() {
-  setChildren(view, h("h1", {}, "Сравнение стран"), h("div", { class: "card" }, "Загрузка…"));
+  setChildren(view, pageHead("Сравнение стран", "Все страны для одного профиля в таблице: можно сортировать по любому столбцу."), h("div", { class: "card" }, "Загрузка…"));
   const profiles = await api("/profiles");
   if (!profiles.length) {
-    setChildren(view, h("h1", {}, "Сравнение стран"),
+    setChildren(view, pageHead("Сравнение стран", "Все страны для одного профиля в таблице: можно сортировать по любому столбцу."),
       h("div", { class: "card" }, h("p", {}, "Для сравнения нужен профиль."), h("a", { class: "btn primary", href: "#/profiles" }, "Создать профиль")));
     return;
   }
@@ -921,11 +927,11 @@ async function pageCompare() {
   }
 
   function dataRow(r) {
-    const name = `${r.country_name} (${r.country_code})`;
+    const name = `${flag(r.country_code)} ${r.country_name} (${r.country_code})`;
     if (!r.has_data) {
       return h("tr", { class: "nodata" }, h("td", {}, name), h("td", { colspan: "6" }, "Нет данных: показатели страны ещё не внесены"));
     }
-    return h("tr", {},
+    return h("tr", { class: `v-${r.verdict}` },
       h("td", {}, name),
       h("td", {}, verdictBadge(r.verdict)),
       h("td", { class: "num" }, money(r.shortfall_usd)),
@@ -946,7 +952,9 @@ async function pageCompare() {
     }
     const head = h("thead", {}, h("tr", {}, COLS.map(headerCell), h("th", {}, "Данные на")));
     const body = h("tbody", {}, sorted.map(dataRow));
-    setChildren(out, h("div", { class: "card" },
+    setChildren(out,
+      rows.some((r) => r.has_data) ? h("div", { class: "card" }, h("h2", {}, "Сколько остаётся в месяц, USD"), freeMoneyChart(rows)) : null,
+      h("div", { class: "card" },
       h("div", { class: "table-wrap" }, h("table", {}, head, body)),
       h("p", { class: "muted" }, "Расчёт без сохранения. Доход в каждой стране принят одинаковым, как вы указали.")));
   }
@@ -969,13 +977,13 @@ async function pageCompare() {
       field({ label: "Профиль", name: "profile_id", input: profileSel }),
       field({ label: "Ожидаемый доход, USD в месяц (до налога)", name: "expected_income_usd", input: income, hint: "Один и тот же для всех стран" })),
     h("div", { class: "actions" }, btn));
-  setChildren(view, h("h1", {}, "Сравнение стран"), form, out);
+  setChildren(view, pageHead("Сравнение стран", "Все страны для одного профиля в таблице: можно сортировать по любому столбцу."), form, out);
 }
 
 // ---------------------------------------------------------------- страны и показатели
 
 async function pageCountries() {
-  setChildren(view, h("h1", {}, "Страны и показатели"), h("div", { class: "card" }, "Загрузка…"));
+  setChildren(view, pageHead("Страны и показатели", "Откуда взяты цифры: стоимость жизни, аренда, налог и условия въезда. У каждой страны есть источник и дата."), h("div", { class: "card" }, "Загрузка…"));
   const countries = await api("/countries");
   const latest = await Promise.all(countries.map(async (c) => (await api(`/countries/${c.id}/indicators`))[0] || null));
   const isAdmin = state.me.role === "admin";
@@ -983,32 +991,36 @@ async function pageCountries() {
   const entryRules = Object.fromEntries((await api(`/countries/entry-rules?citizenship=${encodeURIComponent(state.cit)}`)).map((e) => [e.country_id, e]));
   const citSel = citizenshipSelect(state.cit);
   citSel.addEventListener("change", () => { state.cit = citSel.value; pageCountries(); });
-  const entryCell = (ind, e) => {
-    if (e && e.mode === "rule") {
-      return h("td", {}, ENTRY[e.entry_type] + (e.visa_free_days ? `, ${e.visa_free_days} дн.` : ""), " ", e.source_url ? safeLink(e.source_url, "ист.") : null);
+  const factCard = (c, ind) => {
+    if (!ind) {
+      return h("article", { class: "fact-card nodata", "aria-label": `Показатели: ${c.name}` },
+        h("div", { class: "top" }, h("span", { class: "name" }, h("span", { class: "flag" }, flag(c.code)), `${c.name} (${c.code})`)),
+        h("p", { class: "muted" }, "Показатели ещё не внесены"));
     }
-    if (e && e.mode === "unknown") return h("td", {}, "Нет данных для этого гражданства");
-    return h("td", {}, ENTRY[ind.entry_type] + (ind.visa_free_days ? `, ${ind.visa_free_days} дн.` : ""));
+    const e = entryRules[c.id];
+    const entryText = e && e.mode === "rule"
+      ? ENTRY[e.entry_type] + (e.visa_free_days ? `, ${e.visa_free_days} дн.` : "")
+      : e && e.mode === "unknown" ? "Нет данных для этого гражданства"
+      : ENTRY[ind.entry_type] + (ind.visa_free_days ? `, ${ind.visa_free_days} дн.` : "");
+    const entryClass = e && e.mode === "rule" ? (e.entry_type === "visa_required" ? "fail" : e.entry_type === "citizen" || (e.visa_free_days || 0) >= 365 ? "pass" : "warn")
+      : e && e.mode === "unknown" ? "warn" : "none";
+    return h("article", { class: "fact-card", "aria-label": `Показатели: ${c.name}` },
+      h("div", { class: "top" }, h("span", { class: "name" }, h("span", { class: "flag" }, flag(c.code)), `${c.name} (${c.code})`), h("span", { class: "muted" }, ind.collected_at)),
+      h("div", { class: "metric" }, "Жизнь в месяц", h("b", {}, money(ind.cost_living_usd))),
+      h("div", { class: "metric" }, "Аренда 1-комн.", h("b", {}, money(ind.rent_1br_usd))),
+      h("div", { class: "metric" }, "Налог", h("b", {}, `${num(ind.tax_rate_pct)} %`)),
+      h("div", { class: "entry-line" }, h("span", { class: `badge ${entryClass}` }, entryText), " ",
+        e && e.mode === "rule" && e.source_url ? safeLink(e.source_url, "ист.") : null),
+      h("p", { class: "muted src" }, "Цифры: ", safeLink(ind.source_url, "источник")));
   };
 
-  const rows = countries.map((c, i) => {
-    const ind = latest[i];
-    return ind
-      ? h("tr", {}, h("td", {}, `${flag(c.code)} ${c.name} (${c.code})`), h("td", {}, ind.collected_at), entryCell(ind, entryRules[c.id]),
-          h("td", { class: "num" }, money(ind.cost_living_usd)), h("td", { class: "num" }, money(ind.rent_1br_usd)),
-          h("td", { class: "num" }, `${num(ind.tax_rate_pct)} %`), h("td", {}, safeLink(ind.source_url, "источник")))
-      : h("tr", { class: "nodata" }, h("td", {}, `${c.name} (${c.code})`), h("td", { colspan: "6" }, "Показатели ещё не внесены"));
-  });
-
   const blocks = [
-    h("h1", {}, "Страны и показатели"),
+    pageHead("Страны и показатели", "Откуда взяты цифры: стоимость жизни, аренда, налог и условия въезда. У каждой страны есть источник и дата."),
     h("div", { class: "card" },
       h("div", { class: "row" }, field({ label: "Условия въезда для гражданства", name: "citizenship_view", input: citSel,
-        hint: "Данные о въезде есть для гражданств СНГ; это правила для туриста, не право жить и работать" })),
-      h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["Страна", "Данные на", "Въезд", "Жизнь в месяц", "Аренда 1-комн.", "Налог", "Источник"].map((t, i) => h("th", { class: i >= 3 && i <= 5 ? "num" : "" }, t)))),
-      h("tbody", {}, rows))),
-      h("p", { class: "muted" }, "Стоимость жизни и аренда: без аренды и с арендой квартиры вне центра. Суммы в USD в месяц.")),
+        hint: "Данные о въезде есть для гражданств СНГ; это правила для туриста, не право жить и работать" }))),
+    h("div", { class: "country-grid" }, countries.map((c, i) => factCard(c, latest[i]))),
+    h("p", { class: "muted" }, "Стоимость жизни без аренды и аренда квартиры вне центра, USD в месяц. Налог: упрощённая ставка (для ряда стран середина диапазона, см. README)."),
   ];
   if (isAdmin) blocks.push(indicatorForm(countries), countryForm());
   else blocks.push(h("p", { class: "muted" }, "Вносить и менять показатели может только администратор."));
