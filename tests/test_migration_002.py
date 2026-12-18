@@ -149,6 +149,8 @@ def test_migration_is_idempotent(old_and_migrated):
 def old_app(old_and_migrated, monkeypatch):
     from fastapi.testclient import TestClient
     _, copy_url, _ = old_and_migrated
+    # приложение запускают после полного scripts/migrate.py: догоняем более поздние миграции (003 индекс, 004 правила въезда)
+    assert migrate.apply_migrations(copy_url, quiet=True) == 0
     monkeypatch.setenv("DATABASE_URL", copy_url)
     with TestClient(create_app()) as client:
         tok = client.post("/auth/login", json={"email": "old1@example.com", "password": PASSWORD}).json()["access_token"]

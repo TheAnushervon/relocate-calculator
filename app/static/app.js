@@ -57,8 +57,22 @@ const dateText = (iso) => (iso ? new Date(iso).toLocaleString("ru-RU", { dateSty
 const VERDICT = { ready: "Готов", almost: "Почти готов", not_ready: "Не готов" };
 const STATUS = { pass: "Хорошо", warn: "Внимание", fail: "Проблема" };
 const KIND = { budget: "Бюджет", runway: "Финансовая подушка", entry: "Въезд", legal: "Юридические условия" };
-const ENTRY = { visa_free: "Безвиз", evisa: "Электронная виза", visa_required: "Нужна виза" };
+const ENTRY = { visa_free: "Безвиз", evisa: "Электронная виза", visa_required: "Нужна виза", citizen: "Гражданин страны", unknown: "Нет данных" };
+const KIND_ICON = { budget: "💰", runway: "🛟", entry: "🛂", legal: "⚖️" };
+const KIND_SHORT = { budget: "Бюджет", runway: "Подушка", entry: "Въезд", legal: "Право" };
+// гражданства, для которых в data/entry_rules.csv есть условия въезда (страны СНГ)
+const CITIZENSHIPS = [
+  ["AM", "Армения"], ["AZ", "Азербайджан"], ["BY", "Беларусь"], ["KZ", "Казахстан"], ["KG", "Кыргызстан"],
+  ["MD", "Молдова"], ["RU", "Россия"], ["TJ", "Таджикистан"], ["TM", "Туркменистан"], ["UZ", "Узбекистан"],
+];
+/** Флаг-эмодзи по двухбуквенному коду страны. */
+const flag = (code) => (/^[A-Z]{2}$/.test(code || "") ? String.fromCodePoint(...[...code].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "🏳️");
+const citizenshipName = (code) => (CITIZENSHIPS.find((c) => c[0] === code) || [code, code])[1];
 const RESIDENCE = { none: "Нет", student: "Студент", work_permit: "Разрешение на работу", residence_permit: "Вид на жительство" };
+
+/** Заголовок страницы: h1 + короткое пояснение, что здесь делать. */
+const pageHead = (title, sub) => h("div", { class: "page-head" }, h("h1", {}, title), sub ? h("p", { class: "muted" }, sub) : null);
+const chip = (text) => h("span", { class: "chip static" }, text);
 
 const verdictBadge = (v) => h("span", { class: `badge ${v || "none"}` }, VERDICT[v] || "Нет данных");
 
@@ -207,6 +221,13 @@ const textInput = (value, extra) => h("input", { type: "text", autocomplete: "of
 const intInput = (value) => h("input", { type: "text", inputmode: "numeric", autocomplete: "off", value: value ?? "" });
 const selectInput = (options, value) =>
   h("select", { value }, options.map(([v, l]) => h("option", { value: v }, l)));
+/** Выбор гражданства из списка СНГ; чужой код из старого профиля остаётся в списке с пометкой. */
+const citizenshipSelect = (value) => {
+  const current = value || "TJ";
+  const opts = CITIZENSHIPS.map(([c, n]) => [c, `${n} (${c})`]);
+  if (!CITIZENSHIPS.some((c) => c[0] === current)) opts.push([current, `${current} (нет данных о въезде)`]);
+  return selectInput(opts, current);
+};
 
 // ---------------------------------------------------------------- вход в систему
 
@@ -220,6 +241,7 @@ function navigate(hash) {
 function forceLogout(message) {
   localStorage.removeItem(TOKEN_KEY);
   state.me = null;
+  state.cit = null;
   if (message) sessionStorage.setItem("relocate_flash", message);
   navigate("#/login");
 }
@@ -265,7 +287,7 @@ function pageLogin() {
         localStorage.setItem(TOKEN_KEY, t.access_token);
         sessionStorage.removeItem("relocate_flash");
         await loadMe();
-        navigate("#/profiles");
+        navigate("#/overview");
       } catch (err) {
         errorBox.textContent = err.message;
         setFieldErrors(form, err.fields);
@@ -278,8 +300,10 @@ function pageLogin() {
 
   switcher.addEventListener("click", () => { mode = mode === "login" ? "register" : "login"; applyMode(); });
   applyMode();
-  setChildren(view, h("div", { class: "card narrow" }, title,
-    flash ? h("div", { class: "notice" }, flash) : null, form));
+  setChildren(view,
+    h("div", { class: "hero narrow-hero" }, h("p", { class: "lead" }, "🌍 Релокейт-калькулятор"),
+      h("p", {}, "Хватит ли денег, виз и условий для переезда? Сравните страны за минуту.")),
+    h("div", { class: "card narrow" }, title, flash ? h("div", { class: "notice" }, flash) : null, form));
   email.focus();
 }
 
@@ -290,6 +314,7 @@ async function loadMe() {
 // ---------------------------------------------------------------- оболочка (меню)
 
 const PAGES = [
+  ["overview", "Обзор"],
   ["profiles", "Профили"],
   ["assess", "Оценка"],
   ["history", "История"],
@@ -309,11 +334,216 @@ function renderChrome() {
 
 document.getElementById("logout").addEventListener("click", () => forceLogout("Вы вышли из системы."));
 
+// ---------------------------------------------------------------- обзор: всё на одном экране
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svgEl(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, String(v));
+  for (const kid of kids.flat(Infinity)) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+
+/** Столбики «Сколько остаётся в месяц после жизни и аренды»: зелёный плюс, красный минус. Ширина столбиков в атрибутах SVG. */
+function freeMoneyChart(rows) {
+  const data = rows.filter((r) => r.has_data);
+  const values = data.map((r) => r.free_money_usd);
+  const lo = Math.min(0, ...values), hi = Math.max(0, ...values);
+  const left = 150, width = 330, rowH = 34, span = hi - lo || 1;
+  const whole = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 });
+  const zeroX = left + (-lo / span) * width;
+  const bars = data.map((r, i) => {
+    const v = r.free_money_usd, w = Math.max(2, (Math.abs(v) / span) * width), y = i * rowH + 6;
+    const x = v >= 0 ? zeroX : zeroX - w;
+    return [
+      svgEl("text", { x: left - 10, y: y + 17, "text-anchor": "end" }, `${flag(r.country_code)} ${r.country_name}`),
+      svgEl("rect", { x, y, width: w, height: 22, rx: 5, class: v >= 0 ? "pos" : "neg" }),
+      // подпись у отрицательного столбика ставим справа от нулевой линии, чтобы она не налезала на название страны
+      svgEl("text", { x: v >= 0 ? x + w + 6 : zeroX + 6, y: y + 17, "text-anchor": "start", class: "val" }, whole.format(Math.round(v))),
+    ];
+  });
+  return svgEl("svg", { class: "chart", viewBox: `0 0 ${left + width + 80} ${data.length * rowH + 12}`, role: "img", "aria-label": "Сколько остаётся в месяц по странам, USD" },
+    bars, svgEl("line", { x1: zeroX, x2: zeroX, y1: 0, y2: data.length * rowH + 8, class: "zero" }));
+}
+
+async function pageOverview() {
+  setChildren(view, h("div", { class: "hero" }, h("h1", {}, "Обзор"), h("p", {}, "Одна страница: выберите профиль и ожидаемый доход, и сразу видно, в какие страны переезд возможен, а в какие пока рано.")),
+    h("div", { class: "card" }, "Загрузка…"));
+  const profiles = await api("/profiles");
+  const hero = h("div", { class: "hero" }, h("h1", {}, "Обзор"),
+    h("p", {}, "Одна страница: выберите профиль и ожидаемый доход, и сразу видно, в какие страны переезд возможен, а в какие пока рано."));
+
+  if (!profiles.length) { setChildren(view, hero, quickProfileCard()); return; }
+
+  const profileSel = selectInput(profiles.map((p) => [p.id, p.name]), profiles[0].id);
+  const income = moneyInput("3000");
+  const slider = h("input", { type: "range", min: "500", max: "10000", step: "100", value: "3000", "aria-label": "Подобрать сумму ползунком" });
+  const errorBox = h("div", { class: "form-error", role: "alert" });
+  const info = h("div", { class: "chips" });
+  const results = h("div");
+  const detail = h("div");
+  let rows = [], selected = null, seq = 0, timer = null;
+
+  const current = () => profiles.find((p) => String(p.id) === String(profileSel.value));
+  const drawInfo = () => {
+    const p = current();
+    setChildren(info,
+      h("span", { class: "chip static" }, `Гражданство: ${citizenshipName(p.citizenship)}`),
+      h("span", { class: "chip static" }, `Запас на ${p.target_runway_months} мес.`),
+      h("span", { class: "chip static" }, `Сбережения ${money(p.savings_usd)}`));
+  };
+
+  function card(r) {
+    const name = `${r.country_name} (${r.country_code})`;
+    if (!r.has_data) {
+      return h("div", { class: "country-card nodata" }, h("div", { class: "top" }, h("span", { class: "name" }, h("span", { class: "flag" }, flag(r.country_code)), name)),
+        h("span", { class: "muted" }, "Нет данных: показатели страны ещё не внесены"));
+    }
+    const target = current().target_runway_months;
+    const runwayShown = r.runway_months === null ? target : Math.min(r.runway_months, target);
+    const when = r.months_to_ready === null ? "не достигается" : r.months_to_ready === 0 ? "готов по деньгам" : `${r.months_to_ready} мес.`;
+    return h("button", { type: "button", class: `country-card ${r.verdict}`, "aria-pressed": String(selected === r.country_id), onclick: () => open(r, true) },
+      h("div", { class: "top" }, h("span", { class: "name" }, h("span", { class: "flag" }, flag(r.country_code)), name), verdictBadge(r.verdict)),
+      h("div", { class: "metric" }, "Остаётся в месяц", h("b", { class: r.free_money_usd < 0 ? "neg" : "pos" }, money(r.free_money_usd))),
+      h("div", {},
+        h("div", { class: "metric" }, "Запас сбережений", h("span", {}, r.runway_months === null ? "—" : `${num(r.runway_months)} из ${target} мес.`)),
+        h("progress", { class: `bar ${r.statuses.runway || ""}`, max: String(target), value: String(runwayShown), "aria-label": "Запас сбережений относительно цели" })),
+      h("div", { class: "metric" }, "До готовности", h("span", {}, when)),
+      h("div", { class: "dots" }, ["budget", "runway", "entry", "legal"].map((k) => h("span", { class: `dot ${r.statuses[k] || ""}` }, KIND_SHORT[k]))));
+  }
+
+  function draw() {
+    const withData = rows.filter((r) => r.has_data);
+    setChildren(results,
+      withData.length ? h("div", { class: "card" }, h("h2", {}, "Сколько остаётся в месяц, USD"), freeMoneyChart(rows),
+        h("p", { class: "muted" }, "После налога, стоимости жизни и аренды в стране. Зелёный: остаётся, красный: не хватает.")) : null,
+      h("div", { class: "country-grid" }, rows.map(card)),
+      h("p", { class: "muted" }, "Расчёт без сохранения. Нажмите на страну, чтобы увидеть четыре пункта и сохранить оценку."));
+  }
+
+  async function load() {
+    const m = parseMoney(income.value);
+    if (m === null) { errorBox.textContent = "Введите ожидаемый доход числом, до 2 знаков после запятой"; return; }
+    errorBox.textContent = "";
+    const my = ++seq;
+    try {
+      const data = await api(`/compare?profile_id=${encodeURIComponent(profileSel.value)}&expected_income_usd=${encodeURIComponent(m)}`);
+      if (my !== seq) return;          // пришёл устаревший ответ: пока печатали, запросили новый
+      rows = data;
+      draw();
+      if (selected !== null) { const r = rows.find((x) => x.country_id === selected); if (r && r.has_data) await open(r, false); }
+    } catch (err) { if (my === seq) errorBox.textContent = err.message; }
+  }
+  const schedule = () => { clearTimeout(timer); timer = setTimeout(load, 350); };
+
+  async function open(r, scroll) {
+    selected = r.country_id;
+    draw();
+    const m = parseMoney(income.value);
+    if (m === null) return;
+    const body = { profile_id: Number(profileSel.value), country_id: r.country_id, expected_income_usd: m };
+    let p;
+    try { p = await api("/assessments/preview", { method: "POST", body }); } catch (err) { toast(err.message, "error"); return; }
+    const saveOut = h("div");
+    const saveBtn = h("button", { type: "button", class: "btn primary" }, "Сохранить оценку");
+    let key = null;
+    saveBtn.addEventListener("click", async () => {
+      key = key || uuid();     // при сбое повтор идёт с тем же ключом: сервер не создаст дубль
+      await withButton(saveBtn, "Сохраняем…", async () => {
+        try {
+          const { status, data: a } = await apiFull("/assessments", { method: "POST", body, headers: { "Idempotency-Key": key } });
+          key = null;
+          setChildren(saveOut, h("div", { class: "notice ok" },
+            status === 200 ? `Эта оценка уже была сохранена ранее (оценка №${a.id}). ` : `Оценка сохранена (№${a.id}). `, h("a", { href: "#/history" }, "Открыть историю")));
+        } catch (err) {
+          if (err.status === 409) key = null;
+          setChildren(saveOut, h("div", { class: "form-error", role: "alert" },
+            err.status === 0 || err.status >= 500 ? `${err.message} Нажмите «Сохранить оценку» ещё раз: повтор безопасен, дубль не создастся.` : err.message));
+        }
+      });
+    });
+    setChildren(detail,
+      h("h2", {}, `${flag(r.country_code)} ${r.country_name}: подробности`),
+      resultBlock({
+        verdict: p.verdict, items: p.items, source: { date: p.indicator_collected_at, url: p.source_url }, entrySource: entrySourceOf(p),
+        facts: [
+          ["Доход после налога в стране", money(p.net_income_usd)],
+          ["Расходы в стране в месяц", money(p.monthly_cost_usd)],
+          ["Остаётся в месяц", money(p.free_money_usd)],
+          ["Не хватает до целевого запаса", money(p.shortfall_usd)],
+          ["До готовности по деньгам", monthsText(p.months_to_ready)],
+        ] }),
+      h("div", { class: "actions" }, saveBtn), saveOut);
+    if (scroll) detail.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  }
+
+  profileSel.addEventListener("change", () => { selected = null; setChildren(detail); drawInfo(); load(); });
+  income.addEventListener("input", () => { const m = parseMoney(income.value); if (m !== null) slider.value = String(Math.min(10000, Math.max(500, Number(m)))); schedule(); });
+  slider.addEventListener("input", () => { income.value = slider.value; schedule(); });
+
+  setChildren(view, hero,
+    h("div", { class: "card" }, errorBox,
+      h("div", { class: "controls" },
+        field({ label: "Профиль", name: "overview_profile", input: profileSel }),
+        h("div", { class: "field", "data-field": "overview_income" },
+          h("label", { for: "overview-income" }, "Ожидаемый доход в стране, USD в месяц (до налога)"),
+          h("div", { class: "income-line" }, income, slider),
+          h("div", { class: "err" }))),
+      info),
+    results, detail);
+  income.id = "overview-income";
+  drawInfo();
+  await load();
+}
+
+/** Пустое состояние «Обзора»: профиль создаётся здесь же, без перехода на другую страницу. */
+function quickProfileCard() {
+  const f = {
+    name: textInput("Базовый", { maxlength: 80 }), net_income_usd: moneyInput(""), savings_usd: moneyInput(""), monthly_expenses_usd: moneyInput(""),
+    age: intInput(""), citizenship: citizenshipSelect("TJ"),
+  };
+  const errorBox = h("div", { class: "form-error", role: "alert" });
+  const submit = h("button", { type: "submit", class: "btn primary" }, "Создать профиль и посмотреть страны");
+  const form = h("form", { novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    errorBox.textContent = "";
+    const local = {};
+    const body = { name: f.name.value.trim(), citizenship: f.citizenship.value };
+    for (const k of ["net_income_usd", "savings_usd", "monthly_expenses_usd"]) {
+      const m = parseMoney(f[k].value);
+      if (m === null) local[k] = "Введите сумму числом, до 2 знаков после запятой"; else body[k] = m;
+    }
+    const age = parseIntStrict(f.age.value);
+    if (age === null) local.age = "Введите целое число"; else body.age = age;
+    if (!body.name) local.name = "Обязательное поле";
+    setFieldErrors(form, local);
+    if (Object.keys(local).length) { errorBox.textContent = "Проверьте выделенные поля."; return; }
+    await withButton(submit, "Создаём…", async () => {
+      try {
+        await api("/profiles", { method: "POST", body });
+        toast("Профиль сохранён", "ok");
+        await pageOverview();
+      } catch (err) { errorBox.textContent = err.message; setFieldErrors(form, err.fields); }
+    });
+  } },
+    errorBox,
+    h("div", { class: "form-grid" },
+      field({ label: "Название профиля", name: "name", input: f.name }),
+      field({ label: "Доход сейчас, USD в месяц", name: "net_income_usd", input: f.net_income_usd, hint: "После налогов" }),
+      field({ label: "Сбережения, USD", name: "savings_usd", input: f.savings_usd }),
+      field({ label: "Расходы сейчас, USD в месяц", name: "monthly_expenses_usd", input: f.monthly_expenses_usd }),
+      field({ label: "Возраст", name: "age", input: f.age, hint: "От 16 до 100" }),
+      field({ label: "Гражданство", name: "citizenship", input: f.citizenship, hint: "От него зависят условия въезда" })),
+    h("div", { class: "actions" }, submit));
+  return h("div", { class: "card" }, h("h2", {}, "С чего начать"),
+    h("p", { class: "muted" }, "Профилей пока нет. Заполните шесть полей, остальное (стаж, языки, запас на 6 месяцев) можно уточнить позже на странице «Профили»."), form);
+}
+
 // ---------------------------------------------------------------- профили
 
 async function pageProfiles() {
   const holder = h("div");
-  setChildren(view, h("h1", {}, "Профили"), holder);
+  setChildren(view, pageHead("Профили", "Кто переезжает: доход, сбережения, расходы и цель по запасу. Заполняется один раз, потом профиль выбирается на «Обзоре»."), holder);
   let editing = null; // null | "new" | id
 
   async function refresh() {
@@ -322,25 +552,25 @@ async function pageProfiles() {
   }
 
   function draw(profiles) {
-    const rows = profiles.map((p) => h("tr", {},
-      h("td", {}, p.name),
-      h("td", { class: "num" }, money(p.net_income_usd)),
-      h("td", { class: "num" }, money(p.savings_usd)),
-      h("td", { class: "num" }, money(p.monthly_expenses_usd)),
-      h("td", {}, `${p.age}`),
-      h("td", {}, `${p.target_runway_months} мес.`),
-      h("td", {}, h("div", { class: "actions" },
+    const cards = profiles.map((p) => h("article", { class: "profile-card", "aria-label": `Профиль ${p.name}` },
+      h("div", { class: "top" }, h("h3", {}, p.name), chip(`${flag(p.citizenship)} ${citizenshipName(p.citizenship)}`)),
+      h("dl", { class: "facts compact" }, [
+        ["Доход в месяц", money(p.net_income_usd)],
+        ["Расходы в месяц", money(p.monthly_expenses_usd)],
+        ["Откладываю в месяц", money(p.net_income_usd - p.monthly_expenses_usd)],
+        ["Сбережения", money(p.savings_usd)],
+      ].map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, v)))),
+      h("div", { class: "chips" }, chip(`Возраст ${p.age}`), chip(`Запас на ${p.target_runway_months} мес.`),
+        p.profession ? chip(p.profession) : null),
+      h("div", { class: "actions" },
         h("button", { type: "button", class: "btn small", onclick: () => { editing = p; draw(profiles); } }, "Изменить"),
-        h("button", { type: "button", class: "btn small danger", "aria-label": `В архив: ${p.name}`, onclick: (e) => archive(p, e.currentTarget) }, "В архив")))));
+        h("button", { type: "button", class: "btn small danger", "aria-label": `В архив: ${p.name}`, onclick: (e) => archive(p, e.currentTarget) }, "В архив"))));
 
-    setChildren(holder, 
-      h("div", { class: "card" },
-        h("div", { class: "actions" }, h("button", { type: "button", class: "btn primary", onclick: () => { editing = "new"; draw(profiles); } }, "Новый профиль")),
-        profiles.length
-          ? h("div", { class: "table-wrap" }, h("table", {},
-              h("thead", {}, h("tr", {}, ["Название", "Доход в месяц", "Сбережения", "Расходы в месяц", "Возраст", "Цель: запас на"].map((t, i) => h("th", { class: i >= 1 && i <= 3 ? "num" : "" }, t)), h("th", {}, ""))),
-              h("tbody", {}, rows)))
-          : h("p", { class: "muted" }, "Профилей пока нет. Создайте первый: он нужен для оценки.")),
+    setChildren(holder,
+      h("div", { class: "actions top-actions" }, h("button", { type: "button", class: "btn primary", onclick: () => { editing = "new"; draw(profiles); } }, "Новый профиль")),
+      profiles.length
+        ? h("div", { class: "profile-grid" }, cards)
+        : h("div", { class: "card" }, h("p", { class: "muted" }, "Профилей пока нет. Создайте первый: он нужен для оценки (или сделайте это сразу на «Обзоре»).")),
       editing ? profileForm(editing === "new" ? null : editing, profiles) : null);
   }
 
@@ -366,7 +596,7 @@ async function pageProfiles() {
       experience_years: intInput(v.experience_years ?? 0),
       profession: textInput(v.profession),
       languages: textInput(v.languages),
-      citizenship: textInput(v.citizenship ?? "TJ", { maxlength: 2 }),
+      citizenship: citizenshipSelect(v.citizenship),
       residence_status: selectInput(Object.entries(RESIDENCE), v.residence_status || "none"),
       diploma_recognized: h("input", { type: "checkbox", checked: v.diploma_recognized }),
       criminal_record: h("input", { type: "checkbox", checked: v.criminal_record }),
@@ -384,7 +614,7 @@ async function pageProfiles() {
         name: f.name.value.trim(),
         profession: f.profession.value.trim() || null,
         languages: f.languages.value.trim() || null,
-        citizenship: f.citizenship.value.trim().toUpperCase(),
+        citizenship: f.citizenship.value,
         residence_status: f.residence_status.value,
         diploma_recognized: f.diploma_recognized.checked,
         criminal_record: f.criminal_record.checked,
@@ -427,7 +657,7 @@ async function pageProfiles() {
         field({ label: "Стаж, лет", name: "experience_years", input: f.experience_years }),
         field({ label: "Профессия", name: "profession", input: f.profession }),
         field({ label: "Языки", name: "languages", input: f.languages, hint: "Например, ru, en" }),
-        field({ label: "Гражданство (код страны из 2 букв)", name: "citizenship", input: f.citizenship, hint: "TJ для Таджикистана" }),
+        field({ label: "Гражданство", name: "citizenship", input: f.citizenship, hint: "От него зависят условия въезда в страну" }),
         field({ label: "Статус пребывания сейчас", name: "residence_status", input: f.residence_status }),
         field({ label: "Запас на сколько месяцев нужен, мес.", name: "target_runway_months", input: f.target_runway_months, hint: "От 1 до 36" }),
         field({ label: "Иждивенцы, человек", name: "dependents", input: f.dependents, hint: "От 0 до 20. Сохраняется в профиле, в расчёт пока не входит" }),
@@ -443,22 +673,32 @@ async function pageProfiles() {
 
 // ---------------------------------------------------------------- оценка
 
-function resultBlock({ verdict, facts, items, source }) {
+function resultBlock({ verdict, facts, items, source, entrySource }) {
+  const emoji = { ready: "✅", almost: "⚠️", not_ready: "⛔" }[verdict] || "•";
   return h("div", { class: "card", id: "result" },
-    h("div", { class: "verdict" }, h("span", { class: "big" }, "Итог:"), verdictBadge(verdict)),
-    h("dl", { class: "facts" }, facts.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
-    h("ul", { class: "items" }, items.map((i) => h("li", {},
-      h("span", { class: "kind" }, KIND[i.kind] || i.kind),
-      h("span", { class: `badge ${i.status}` }, STATUS[i.status] || i.status),
-      h("span", {}, i.note)))),
-    source ? h("p", { class: "muted" }, "Показатели страны на ", source.date, ". Источник: ", safeLink(source.url, "ссылка")) : null);
+    h("div", { class: `verdict ${verdict || ""}` }, h("span", { class: "emoji" }, emoji), h("span", { class: "big" }, "Итог:"), verdictBadge(verdict)),
+    h("dl", { class: "facts" }, facts.map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, v)))),
+    h("ul", { class: "items" }, items.map((i) => h("li", { class: i.status },
+      h("div", { class: "head" },
+        h("span", { class: "kind" }, h("span", { class: "icon" }, KIND_ICON[i.kind] || ""), h("span", { class: "label" }, KIND[i.kind] || i.kind)),
+        h("span", { class: `badge ${i.status}` }, STATUS[i.status] || i.status)),
+      h("span", { class: "note" }, i.note)))),
+    source ? h("p", { class: "muted" }, "Показатели страны на ", source.date, ". Источник: ", safeLink(source.url, "ссылка")) : null,
+    entrySource ? h("p", { class: "muted" }, `Условия въезда для гражданства ${citizenshipName(entrySource.citizenship)}${entrySource.date ? ` на ${entrySource.date}` : ""}. Источник: `, safeLink(entrySource.url, "ссылка")) : null);
 }
 
+/** Источник условий въезда из снимка сохранённой оценки (у старых оценок его нет). */
+const snapEntrySource = (snap) => {
+  const e = snap && snap.entry_rule;
+  return e && e.source_url ? { url: e.source_url, date: e.collected_at, citizenship: e.citizenship } : null;
+};
+const entrySourceOf = (r) => (r.entry_source_url ? { url: r.entry_source_url, date: r.entry_collected_at, citizenship: r.entry_citizenship } : null);
+
 async function pageAssess() {
-  setChildren(view, h("h1", {}, "Оценка"), h("div", { class: "card" }, "Загрузка…"));
+  setChildren(view, pageHead("Оценка", "Подробный расчёт одной страны для выбранного профиля. С сохранением в историю."), h("div", { class: "card" }, "Загрузка…"));
   const [profiles, countries] = await Promise.all([api("/profiles"), api("/countries")]);
   if (!profiles.length) {
-    setChildren(view, h("h1", {}, "Оценка"),
+    setChildren(view, pageHead("Оценка", "Подробный расчёт одной страны для выбранного профиля. С сохранением в историю."),
       h("div", { class: "card" }, h("p", {}, "Для оценки нужен профиль."), h("a", { class: "btn primary", href: "#/profiles" }, "Создать профиль")));
     return;
   }
@@ -506,7 +746,7 @@ async function pageAssess() {
           h("div", { class: "notice" }, "Это расчёт без сохранения: в истории его не будет."),
           resultBlock({
             verdict: r.verdict, items: r.items,
-            source: { date: r.indicator_collected_at, url: r.source_url },
+            source: { date: r.indicator_collected_at, url: r.source_url }, entrySource: entrySourceOf(r),
             facts: [
               ["Доход после налога в стране", money(r.net_income_usd)],
               ["Расходы в стране в месяц", money(r.monthly_cost_usd)],
@@ -542,7 +782,7 @@ async function pageAssess() {
             h("a", { href: "#/history" }, "Открыть историю")),
           resultBlock({
             verdict: a.verdict, items: a.items,
-            source: snap.collected_at ? { date: snap.collected_at, url: snap.source_url } : null,
+            source: snap.collected_at ? { date: snap.collected_at, url: snap.source_url } : null, entrySource: snapEntrySource(snap),
             facts: [
               ["Ожидаемый доход", money(a.expected_income_usd)],
               ["Не хватает до целевого запаса", money(a.shortfall_usd)],
@@ -566,13 +806,13 @@ async function pageAssess() {
     });
   });
 
-  setChildren(view, h("h1", {}, "Оценка"), form, out);
+  setChildren(view, pageHead("Оценка", "Подробный расчёт одной страны для выбранного профиля. С сохранением в историю."), form, out);
 }
 
 // ---------------------------------------------------------------- история
 
 async function pageHistory() {
-  setChildren(view, h("h1", {}, "История оценок"), h("div", { class: "card" }, "Загрузка…"));
+  setChildren(view, pageHead("История оценок", "Сохранённые оценки: что считали, когда и для какого профиля."), h("div", { class: "card" }, "Загрузка…"));
   const countries = await api("/countries");
   const filter = selectInput([["", "Все страны"], ...countries.map((c) => [c.id, c.name])], "");
   const list = h("div");
@@ -585,7 +825,7 @@ async function pageHistory() {
   function drawList() {
     if (!shown.length) { setChildren(list, h("p", { class: "muted" }, "Сохранённых оценок пока нет.")); return; }
     const rowOf = (r) => h("tr", {},
-      h("td", {}, dateText(r.created_at)), h("td", {}, r.country_code), h("td", {}, verdictBadge(r.verdict)),
+      h("td", {}, dateText(r.created_at)), h("td", {}, `${flag(r.country_code)} ${r.country_code}`), h("td", {}, verdictBadge(r.verdict)),
       h("td", { class: "num" }, money(r.expected_income_usd)), h("td", { class: "num" }, money(r.shortfall_usd)),
       h("td", {}, monthsText(r.months_to_ready)),
       h("td", {}, h("div", { class: "actions" },
@@ -623,7 +863,7 @@ async function pageHistory() {
         h("h2", {}, `Оценка №${a.id}: ${ind.country ? ind.country.name : ""}`),
         resultBlock({
           verdict: a.verdict, items: a.items,
-          source: ind.collected_at ? { date: ind.collected_at, url: ind.source_url } : null,
+          source: ind.collected_at ? { date: ind.collected_at, url: ind.source_url } : null, entrySource: snapEntrySource(ind),
           facts: [
             ["Сохранена", dateText(a.created_at)],
             ["Профиль на момент расчёта", p.name || "—"],
@@ -645,7 +885,7 @@ async function pageHistory() {
   }
 
   filter.addEventListener("change", () => load(false));   // не передавать событие в load: оно сошло бы за «показать ещё»
-  setChildren(view, h("h1", {}, "История оценок"),
+  setChildren(view, pageHead("История оценок", "Сохранённые оценки: что считали, когда и для какого профиля."),
     h("div", { class: "card" }, h("div", { class: "row" }, field({ label: "Показать оценки по стране", name: "country_filter", input: filter })), list),
     detail);
   await load(false);
@@ -654,10 +894,10 @@ async function pageHistory() {
 // ---------------------------------------------------------------- сравнение
 
 async function pageCompare() {
-  setChildren(view, h("h1", {}, "Сравнение стран"), h("div", { class: "card" }, "Загрузка…"));
+  setChildren(view, pageHead("Сравнение стран", "Все страны для одного профиля в таблице: можно сортировать по любому столбцу."), h("div", { class: "card" }, "Загрузка…"));
   const profiles = await api("/profiles");
   if (!profiles.length) {
-    setChildren(view, h("h1", {}, "Сравнение стран"),
+    setChildren(view, pageHead("Сравнение стран", "Все страны для одного профиля в таблице: можно сортировать по любому столбцу."),
       h("div", { class: "card" }, h("p", {}, "Для сравнения нужен профиль."), h("a", { class: "btn primary", href: "#/profiles" }, "Создать профиль")));
     return;
   }
@@ -687,11 +927,11 @@ async function pageCompare() {
   }
 
   function dataRow(r) {
-    const name = `${r.country_name} (${r.country_code})`;
+    const name = `${flag(r.country_code)} ${r.country_name} (${r.country_code})`;
     if (!r.has_data) {
       return h("tr", { class: "nodata" }, h("td", {}, name), h("td", { colspan: "6" }, "Нет данных: показатели страны ещё не внесены"));
     }
-    return h("tr", {},
+    return h("tr", { class: `v-${r.verdict}` },
       h("td", {}, name),
       h("td", {}, verdictBadge(r.verdict)),
       h("td", { class: "num" }, money(r.shortfall_usd)),
@@ -712,7 +952,9 @@ async function pageCompare() {
     }
     const head = h("thead", {}, h("tr", {}, COLS.map(headerCell), h("th", {}, "Данные на")));
     const body = h("tbody", {}, sorted.map(dataRow));
-    setChildren(out, h("div", { class: "card" },
+    setChildren(out,
+      rows.some((r) => r.has_data) ? h("div", { class: "card" }, h("h2", {}, "Сколько остаётся в месяц, USD"), freeMoneyChart(rows)) : null,
+      h("div", { class: "card" },
       h("div", { class: "table-wrap" }, h("table", {}, head, body)),
       h("p", { class: "muted" }, "Расчёт без сохранения. Доход в каждой стране принят одинаковым, как вы указали.")));
   }
@@ -735,32 +977,50 @@ async function pageCompare() {
       field({ label: "Профиль", name: "profile_id", input: profileSel }),
       field({ label: "Ожидаемый доход, USD в месяц (до налога)", name: "expected_income_usd", input: income, hint: "Один и тот же для всех стран" })),
     h("div", { class: "actions" }, btn));
-  setChildren(view, h("h1", {}, "Сравнение стран"), form, out);
+  setChildren(view, pageHead("Сравнение стран", "Все страны для одного профиля в таблице: можно сортировать по любому столбцу."), form, out);
 }
 
 // ---------------------------------------------------------------- страны и показатели
 
 async function pageCountries() {
-  setChildren(view, h("h1", {}, "Страны и показатели"), h("div", { class: "card" }, "Загрузка…"));
+  setChildren(view, pageHead("Страны и показатели", "Откуда взяты цифры: стоимость жизни, аренда, налог и условия въезда. У каждой страны есть источник и дата."), h("div", { class: "card" }, "Загрузка…"));
   const countries = await api("/countries");
   const latest = await Promise.all(countries.map(async (c) => (await api(`/countries/${c.id}/indicators`))[0] || null));
   const isAdmin = state.me.role === "admin";
-
-  const rows = countries.map((c, i) => {
-    const ind = latest[i];
-    return ind
-      ? h("tr", {}, h("td", {}, `${c.name} (${c.code})`), h("td", {}, ind.collected_at), h("td", {}, ENTRY[ind.entry_type] + (ind.visa_free_days ? `, ${ind.visa_free_days} дн.` : "")),
-          h("td", { class: "num" }, money(ind.cost_living_usd)), h("td", { class: "num" }, money(ind.rent_1br_usd)),
-          h("td", { class: "num" }, `${num(ind.tax_rate_pct)} %`), h("td", {}, safeLink(ind.source_url, "источник")))
-      : h("tr", { class: "nodata" }, h("td", {}, `${c.name} (${c.code})`), h("td", { colspan: "6" }, "Показатели ещё не внесены"));
-  });
+  if (!state.cit) state.cit = ((await api("/profiles"))[0] || {}).citizenship || "TJ";
+  const entryRules = Object.fromEntries((await api(`/countries/entry-rules?citizenship=${encodeURIComponent(state.cit)}`)).map((e) => [e.country_id, e]));
+  const citSel = citizenshipSelect(state.cit);
+  citSel.addEventListener("change", () => { state.cit = citSel.value; pageCountries(); });
+  const factCard = (c, ind) => {
+    if (!ind) {
+      return h("article", { class: "fact-card nodata", "aria-label": `Показатели: ${c.name}` },
+        h("div", { class: "top" }, h("span", { class: "name" }, h("span", { class: "flag" }, flag(c.code)), `${c.name} (${c.code})`)),
+        h("p", { class: "muted" }, "Показатели ещё не внесены"));
+    }
+    const e = entryRules[c.id];
+    const entryText = e && e.mode === "rule"
+      ? ENTRY[e.entry_type] + (e.visa_free_days ? `, ${e.visa_free_days} дн.` : "")
+      : e && e.mode === "unknown" ? "Нет данных для этого гражданства"
+      : ENTRY[ind.entry_type] + (ind.visa_free_days ? `, ${ind.visa_free_days} дн.` : "");
+    const entryClass = e && e.mode === "rule" ? (e.entry_type === "visa_required" ? "fail" : e.entry_type === "citizen" || (e.visa_free_days || 0) >= 365 ? "pass" : "warn")
+      : e && e.mode === "unknown" ? "warn" : "none";
+    return h("article", { class: "fact-card", "aria-label": `Показатели: ${c.name}` },
+      h("div", { class: "top" }, h("span", { class: "name" }, h("span", { class: "flag" }, flag(c.code)), `${c.name} (${c.code})`), h("span", { class: "muted" }, ind.collected_at)),
+      h("div", { class: "metric" }, "Жизнь в месяц", h("b", {}, money(ind.cost_living_usd))),
+      h("div", { class: "metric" }, "Аренда 1-комн.", h("b", {}, money(ind.rent_1br_usd))),
+      h("div", { class: "metric" }, "Налог", h("b", {}, `${num(ind.tax_rate_pct)} %`)),
+      h("div", { class: "entry-line" }, h("span", { class: `badge ${entryClass}` }, entryText), " ",
+        e && e.mode === "rule" && e.source_url ? safeLink(e.source_url, "ист.") : null),
+      h("p", { class: "muted src" }, "Цифры: ", safeLink(ind.source_url, "источник")));
+  };
 
   const blocks = [
-    h("h1", {}, "Страны и показатели"),
-    h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["Страна", "Данные на", "Въезд", "Жизнь в месяц", "Аренда 1-комн.", "Налог", "Источник"].map((t, i) => h("th", { class: i >= 3 && i <= 5 ? "num" : "" }, t)))),
-      h("tbody", {}, rows))),
-      h("p", { class: "muted" }, "Стоимость жизни и аренда: без аренды и с арендой квартиры вне центра. Суммы в USD в месяц.")),
+    pageHead("Страны и показатели", "Откуда взяты цифры: стоимость жизни, аренда, налог и условия въезда. У каждой страны есть источник и дата."),
+    h("div", { class: "card" },
+      h("div", { class: "row" }, field({ label: "Условия въезда для гражданства", name: "citizenship_view", input: citSel,
+        hint: "Данные о въезде есть для гражданств СНГ; это правила для туриста, не право жить и работать" }))),
+    h("div", { class: "country-grid" }, countries.map((c, i) => factCard(c, latest[i]))),
+    h("p", { class: "muted" }, "Стоимость жизни без аренды и аренда квартиры вне центра, USD в месяц. Налог: упрощённая ставка (для ряда стран середина диапазона, см. README)."),
   ];
   if (isAdmin) blocks.push(indicatorForm(countries), countryForm());
   else blocks.push(h("p", { class: "muted" }, "Вносить и менять показатели может только администратор."));
@@ -818,7 +1078,7 @@ async function pageCountries() {
         field({ label: "Аренда 1-комнатной квартиры вне центра, USD в месяц", name: "rent_1br_usd", input: f.rent_1br_usd }),
         field({ label: "Средняя зарплата после налога, USD в месяц", name: "avg_net_salary_usd", input: f.avg_net_salary_usd }),
         field({ label: "Ставка налога, %", name: "tax_rate_pct", input: f.tax_rate_pct, hint: "Упрощённо, от 0 до 60" }),
-        field({ label: "Въезд для вашего паспорта", name: "entry_type", input: f.entry_type }),
+        field({ label: "Общее правило въезда (если нет правил по гражданствам)", name: "entry_type", input: f.entry_type }),
         daysField,
         field({ label: "Минимальные сбережения для визы, USD", name: "min_savings_usd", input: f.min_savings_usd, hint: "Если требуется" }),
         field({ label: "Минимальный доход для визы, USD в месяц", name: "min_income_usd", input: f.min_income_usd, hint: "Если требуется; сравнивается с ожидаемым доходом" }),
@@ -854,7 +1114,7 @@ async function pageCountries() {
 
 // ---------------------------------------------------------------- маршрутизация
 
-const ROUTES = { profiles: pageProfiles, assess: pageAssess, history: pageHistory, compare: pageCompare, countries: pageCountries };
+const ROUTES = { overview: pageOverview, profiles: pageProfiles, assess: pageAssess, history: pageHistory, compare: pageCompare, countries: pageCountries };
 
 function currentRoute() {
   const m = location.hash.match(/^#\/([a-z]+)/);
@@ -879,7 +1139,7 @@ async function route() {
       return;
     }
   }
-  if (page === "login" || !ROUTES[page]) { location.hash = "#/profiles"; return; }
+  if (page === "login" || !ROUTES[page]) { location.hash = "#/overview"; return; }
   renderChrome();
   try {
     await ROUTES[page]();

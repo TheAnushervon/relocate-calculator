@@ -49,6 +49,48 @@ IND_COLS = (
 )
 
 
+ENTRY_COLS = "country_id, citizenship, collected_at, entry_type, visa_free_days, min_savings_usd, min_income_usd, note, source_url"
+
+
+def apply_entry_rules(conn, citizenship: str, inds: dict[int, dict]) -> dict[int, dict]:
+    """Условия въезда зависят от гражданства. inds: {country_id: показатели страны}.
+
+    * для страны есть правило этого гражданства -> берём его (entry_*, и в снимок попадает entry_rule с источником);
+    * у страны правила есть, но не для этого гражданства -> entry_type = 'unknown' (пункт «Въезд» будет «Внимание»);
+    * у страны вообще нет правил по гражданствам -> остаётся прежнее общее правило страны из country_indicators.
+    """
+    ids = list(inds)
+    if not ids:
+        return inds
+    mine = {
+        r["country_id"]: r
+        for r in conn.execute(
+            f"SELECT DISTINCT ON (country_id) {ENTRY_COLS} FROM entry_rules WHERE citizenship = %s AND country_id = ANY(%s) "
+            "ORDER BY country_id, collected_at DESC, id DESC",
+            (citizenship, ids),
+        ).fetchall()
+    }
+    with_rules = {r["country_id"] for r in conn.execute(
+        "SELECT DISTINCT country_id FROM entry_rules WHERE country_id = ANY(%s)", (ids,)).fetchall()}
+    out = {}
+    for cid, ind in inds.items():
+        rule = mine.get(cid)
+        if rule is not None:
+            out[cid] = dict(ind) | {
+                "entry_type": rule["entry_type"], "visa_free_days": rule["visa_free_days"],
+                "min_savings_usd": rule["min_savings_usd"], "min_income_usd": rule["min_income_usd"],
+                "entry_rule": dict(rule),
+            }
+        elif cid in with_rules:
+            out[cid] = dict(ind) | {
+                "entry_type": "unknown", "visa_free_days": None, "min_savings_usd": None, "min_income_usd": None,
+                "entry_rule": {"citizenship": citizenship, "entry_type": "unknown"},
+            }
+        else:
+            out[cid] = ind
+    return out
+
+
 def _jsonb(obj: dict) -> Jsonb:
     # Decimal и даты сохраняются строками (точные значения без потери копеек)
     return Jsonb(obj, dumps=lambda o: json.dumps(o, default=str, ensure_ascii=False))
@@ -79,6 +121,7 @@ def load_inputs(conn, user_id: int, profile_id: int, country_id: int):
     ).fetchone()
     if ind is None:
         raise HTTPException(status_code=422, detail="Для этой страны ещё нет показателей")
+    ind = apply_entry_rules(conn, profile["citizenship"], {country["id"]: ind})[country["id"]]
     return profile, country, ind
 
 
@@ -125,6 +168,10 @@ def preview(data: AssessmentPreviewIn, user: CurrentUser, conn: Conn):
         indicator_id=ind["id"],
         indicator_collected_at=ind["collected_at"],
         source_url=ind["source_url"],
+        entry_citizenship=profile["citizenship"],
+        entry_type=ind["entry_type"],
+        entry_source_url=(ind.get("entry_rule") or {}).get("source_url"),
+        entry_collected_at=(ind.get("entry_rule") or {}).get("collected_at"),
     )
 
 
