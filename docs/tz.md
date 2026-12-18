@@ -45,7 +45,7 @@
 - `name` NOT NULL (1..80 символов)
 - `net_income_usd` CHECK ≥ 0, `savings_usd` CHECK ≥ 0, `monthly_expenses_usd` CHECK ≥ 0
 - `profession`, `experience_years` CHECK 0..60, `age` CHECK 16..100, `languages`
-- `citizenship` NOT NULL DEFAULT `TJ`
+- `citizenship` NOT NULL DEFAULT `TJ`; в интерфейсе выбирается из списка стран СНГ (миграция 004 добавила таблицу `entry_rules`: условия въезда зависят от гражданства)
 - `residence_status` CHECK (`none`,`student`,`work_permit`,`residence_permit`) DEFAULT `none`
 - `diploma_recognized` BOOLEAN NOT NULL DEFAULT false, `criminal_record` BOOLEAN NOT NULL DEFAULT false
 - `target_runway_months` CHECK 1..36 DEFAULT 6
