@@ -38,8 +38,8 @@ uvicorn app.main:app --reload   # интерфейс: http://127.0.0.1:8000/ , �
 | `migrations/` | SQL-миграции: 001 схема, 002 поля `dependents` и `min_income_usd`, 003 индекс истории оценок |
 | `scripts/migrate.py` | применение миграций (`--upto 001` — только до версии) |
 | `scripts/seed.py` | справочник стран |
-| `scripts/backup.sh` | бэкап БД: `pg_dump` в контейнере, файл `backups/relocate-ДАТА.dump` + отпечаток данных рядом |
-| `scripts/restore.sh` | восстановление в отдельную БД `relocate_restore` и сверка с отпечатком; рабочую БД не трогает |
+| `./scripts/backup.sh` (bash, не `python`) | бэкап БД: `pg_dump` в контейнере, файл `backups/relocate-ДАТА.dump` + отпечаток данных рядом |
+| `./scripts/restore.sh ФАЙЛ.dump` (bash, не `python`) | восстановление в отдельную БД `relocate_restore` и сверка с отпечатком; рабочую БД не трогает |
 | `scripts/db_fingerprint.py` | отпечаток данных: число строк и md5 по каждой таблице, счётчики id |
 | `scripts/explain_history.py` | замер плана запроса истории до и после индекса (создаёт и удаляет временную БД), пишет `docs/EXPLAIN.md` |
 | `app/` | backend (FastAPI): вход, профили, страны, оценки, сравнение |
