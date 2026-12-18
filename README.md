@@ -32,7 +32,7 @@ pip install -r requirements.txt
 
 docker compose up -d db         # БД на 127.0.0.1:5440, заодно создаёт relocate_test и relocate_restore
 python scripts/migrate.py       # применяет migrations/*.sql по порядку (001, 002, 003); уже применённые пропускает
-python scripts/seed.py          # 6 стран, их показатели (data/country_indicators.csv) и условия въезда по гражданствам СНГ (data/entry_rules.csv): вводить ничего не нужно
+python scripts/seed.py          # 16 стран, их показатели (data/country_indicators.csv) и условия въезда по гражданствам СНГ (data/entry_rules.csv): вводить ничего не нужно
 python scripts/create_admin.py you@example.com   # администратор (спросит пароль); через API admin не создаётся
 uvicorn app.main:app --reload   # интерфейс: http://127.0.0.1:8000/ , документация API: /docs
 ```
@@ -92,7 +92,7 @@ erDiagram
 
 | Что | Команда | Результат |
 |---|---|---|
-| все автотесты (используют только `relocate_test`) | `python -m pytest -q` | 370 passed |
+| все автотесты (используют только `relocate_test`) | `python -m pytest -q` | 372 passed |
 | только браузерные (настоящий Chrome через Playwright; без Chrome пропускаются) | `python -m pytest -q tests/e2e` | 26 passed |
 | 8 обязательных тест-кейсов T1–T8 с протоколами | `python scripts/run_test_cases.py --browser` | 8 из 8, протоколы в `docs/tests/` |
 
@@ -130,8 +130,8 @@ erDiagram
 | `app/` | backend (FastAPI): вход, профили, страны, оценки, сравнение |
 | `app/static/` | интерфейс: `index.html`, `app.js`, `style.css` (без сборки и внешних библиотек) |
 | `scripts/migrate.py`, `seed.py`, `load_indicators.py`, `load_entry_rules.py`, `create_admin.py` | миграции, страны и показатели, загрузка показателей и условий въезда из файлов, администратор |
-| `data/country_indicators.csv` | показатели 6 стран: значения, налог, источник и пометки о допущениях (столбцы въезда здесь нужны только как общее правило страны) |
-| `data/entry_rules.csv` | условия въезда: 10 гражданств СНГ x 6 стран = 60 строк, у каждой источник и дата |
+| `data/country_indicators.csv` | показатели 16 стран: значения, налог, источник и пометки о допущениях (столбцы въезда здесь нужны только как общее правило страны) |
+| `data/entry_rules.csv` | условия въезда: 10 гражданств СНГ x 16 стран = 160 строк, у каждой источник и дата |
 | `scripts/backup.sh`, `restore.sh`, `db_fingerprint.py` | бэкап, восстановление, отпечаток данных |
 | `scripts/run_test_cases.py` | кейсы T1–T8 и протоколы `docs/tests/` |
 | `scripts/explain_history.py` | замер плана запроса до и после индекса |
@@ -139,7 +139,7 @@ erDiagram
 
 ## Данные
 
-Показатели 6 стран лежат в файле `data/country_indicators.csv` и загружаются командой `python scripts/seed.py` (или только они: `python scripts/load_indicators.py`). Повторный запуск ничего не дублирует и не затирает ручные правки (`--update` перезаписывает строки с той же страной и датой).
+Показатели 16 стран (Казахстан, Грузия, Германия, Малайзия, Эквадор, Швейцария, Турция, ОАЭ, Таиланд, Сербия, Армения, Португалия, Испания, Польша, Вьетнам, Мексика) лежат в файле `data/country_indicators.csv` и загружаются командой `python scripts/seed.py` (или только они: `python scripts/load_indicators.py`). Повторный запуск ничего не дублирует и не затирает ручные правки (`--update` перезаписывает строки с той же страной и датой).
 
 | Показатель | Откуда |
 |---|---|
