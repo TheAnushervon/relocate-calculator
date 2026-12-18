@@ -9,13 +9,13 @@
 | Docker запущен | `docker ps` (на Linux с Docker Desktop: `systemctl --user start docker-desktop`) | список контейнеров, без ошибки про демон |
 | БД поднята | `docker compose up -d db` | `relocate_db` healthy |
 | Миграции | `python scripts/migrate.py` | «Применено новых: …» или «уже применена» для 001, 002, 003 |
-| Справочник | `python scripts/seed.py` | «Страны в справочнике: 6» |
+| Справочник и показатели | `python scripts/seed.py` | «Страны в справочнике: 6», «Показатели … добавлено 6» (или «пропущено 6», если уже загружены) |
 | Администратор | `python scripts/create_admin.py ваш@email` | один раз |
-| Показатели стран | в приложении, экран «Страны» (admin) | у 6 стран по одной версии показателей (источник Numbeo и дата) |
+| Показатели стран | уже загружены `seed.py` из `data/country_indicators.csv`; проверка: `psql "$DATABASE_URL" -c 'SELECT count(*) FROM country_indicators'` | 6 |
 | Сервер | `uvicorn app.main:app` | http://127.0.0.1:8000/ открывается |
 | Переменные в терминале | `set -a; source .env; set +a` | чтобы работал `psql "$DATABASE_URL"` |
 
-Заранее внесите хотя бы одну страну с показателями, иначе оценивать нечего. Проверка вживую: `psql "$DATABASE_URL" -c 'SELECT code, collected_at, source_url FROM countries c JOIN country_indicators i ON i.country_id = c.id'`.
+Показатели вносить вручную не нужно: их загружает `seed.py`. Проверка вживую: `psql "$DATABASE_URL" -c 'SELECT code, collected_at, source_url FROM countries c JOIN country_indicators i ON i.country_id = c.id'`.
 
 ## 1. Основной сценарий (2–3 минуты)
 
@@ -62,6 +62,6 @@ APP_ENV=test FAIL_AFTER_ASSESSMENT=1 uvicorn app.main:app --port 8001
 |---|---|
 | `Cannot connect to the Docker daemon` | `systemctl --user start docker-desktop`, подождать 10–20 секунд, `docker compose up -d db` |
 | порт 5440 занят | `docker context ls`; освободить порт или сменить `DB_PORT` в `.env` и в `DATABASE_URL` |
-| в приложении нет данных по стране | зайти admin и внести показатели; пока их нет, страна в сравнении помечена «нет данных» |
+| в приложении нет данных по стране | `python scripts/seed.py` (загрузит показатели из файла; повтор безопасен) |
 | `./scripts/backup.sh: Permission denied` | `bash scripts/backup.sh` |
 | не успеваете показать всё | показать готовые протоколы `docs/tests/TC-0N.md`; откат: `python scripts/run_test_cases.py --only 4`; бэкап и восстановление: `--only 5,8` (T8 нужны данные, их создаёт T5) |
