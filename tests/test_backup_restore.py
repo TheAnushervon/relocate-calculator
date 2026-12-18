@@ -111,7 +111,7 @@ def test_source_database_really_has_demo_data(source):
     fp = fingerprint(source["url"])
     counts = {t: v["count"] for t, v in fp["tables"].items()}
     assert counts["users"] == 3 and counts["profiles"] == 3 and counts["assessments"] == 3 and counts["assessment_items"] == 12
-    assert counts["country_indicators"] == 2 and counts["countries"] == 6
+    assert counts["country_indicators"] == 2 and counts["countries"] == len(COUNTRIES)
 
 
 def test_backup_creates_dump_and_fingerprint_equal_to_database(source, tmp_path):

@@ -57,7 +57,7 @@ const dateText = (iso) => (iso ? new Date(iso).toLocaleString("ru-RU", { dateSty
 const VERDICT = { ready: "Готов", almost: "Почти готов", not_ready: "Не готов" };
 const STATUS = { pass: "Хорошо", warn: "Внимание", fail: "Проблема" };
 const KIND = { budget: "Бюджет", runway: "Финансовая подушка", entry: "Въезд", legal: "Юридические условия" };
-const ENTRY = { visa_free: "Безвиз", evisa: "Электронная виза", visa_required: "Нужна виза", citizen: "Гражданин страны", unknown: "Нет данных" };
+const ENTRY = { visa_free: "Безвиз", evisa: "Электронная виза или виза по прилёту", visa_required: "Нужна виза", citizen: "Гражданин страны", unknown: "Нет данных" };
 const KIND_ICON = { budget: "💰", runway: "🛟", entry: "🛂", legal: "⚖️" };
 const KIND_SHORT = { budget: "Бюджет", runway: "Подушка", entry: "Въезд", legal: "Право" };
 // гражданства, для которых в data/entry_rules.csv есть условия въезда (страны СНГ)

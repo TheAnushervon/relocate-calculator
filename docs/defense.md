@@ -9,7 +9,7 @@
 | Docker запущен | `docker ps` (на Linux с Docker Desktop: `systemctl --user start docker-desktop`) | список контейнеров, без ошибки про демон |
 | БД поднята | `docker compose up -d db` | `relocate_db` healthy |
 | Миграции | `python scripts/migrate.py` | «Применено новых: …» или «уже применена» для 001, 002, 003 |
-| Справочник, показатели и условия въезда | `python scripts/seed.py` | «Страны в справочнике: 6», «Показатели … добавлено 6», «Условия въезда … добавлено 60» (при повторе «пропущено») |
+| Справочник, показатели и условия въезда | `python scripts/seed.py` | «Страны в справочнике: 16», «Показатели … добавлено 16», «Условия въезда … добавлено 160» (при повторе «пропущено») |
 | Администратор | `python scripts/create_admin.py ваш@email` | один раз |
 | Показатели стран | уже загружены `seed.py` из `data/country_indicators.csv`; проверка: `psql "$DATABASE_URL" -c 'SELECT count(*) FROM country_indicators'` | 6 |
 | Сервер | `uvicorn app.main:app` | http://127.0.0.1:8000/ открывается |

@@ -289,7 +289,7 @@ def test_compare_page_sorts_and_marks_missing_data(page, db):
     page.get_by_label("Ожидаемый доход").fill("2000")
     page.get_by_role("button", name="Сравнить").click()
     page.get_by_role("row").filter(has_text="Казахстан").wait_for()
-    assert page.get_by_role("row").filter(has_text="Нет данных").count() == 5
+    assert page.get_by_role("row").filter(has_text="Нет данных").count() == N_COUNTRIES - 1
     first_row = page.locator("tbody tr").first.inner_text()
     assert "Казахстан" in first_row                                            # страна с данными выше стран без данных
     page.get_by_role("button", name="Страна").click()
@@ -472,6 +472,9 @@ def test_min_income_for_visa_reaches_the_result_screen(page, db):
 
 # ---------------------------------------------------------------- шаг 12: «Обзор», гражданство, условия въезда по гражданству
 
+from seed import COUNTRIES  # noqa: E402
+
+N_COUNTRIES = len(COUNTRIES)
 WIKI = "https://en.wikipedia.org/wiki/Visa_requirements_for_"
 
 
@@ -498,7 +501,7 @@ def test_overview_one_screen_from_empty_account_to_saved_assessment(page, db):
     page.get_by_label("Гражданство").select_option(label="Таджикистан (TJ)")
     page.get_by_role("button", name="Создать профиль и посмотреть страны").click()
     page.locator(".country-card").first.wait_for()
-    assert page.locator(".country-card").count() == 6 and page.locator(".country-card.nodata").count() == 4   # все страны сразу, без «Сравнить»
+    assert page.locator(".country-card").count() == N_COUNTRIES and page.locator(".country-card.nodata").count() == N_COUNTRIES - 2   # все страны сразу, без «Сравнить»
     assert page.locator("svg.chart").is_visible()                                  # столбики «Сколько остаётся в месяц»
     assert page.locator("progress.bar").count() == 2
     assert count(db, "profiles") == 1 and count(db, "assessments") == 0
