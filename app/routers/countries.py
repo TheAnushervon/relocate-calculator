@@ -1,8 +1,10 @@
 """Справочник стран и показателей: читают все вошедшие, меняет только admin."""
+from datetime import date
 from typing import Annotated
 
 import psycopg
-from fastapi import APIRouter, HTTPException, Path, Response
+from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Path, Query, Response
 
 from app.deps import AdminUser, Conn, CurrentUser
 from app.schemas_countries import CountryIn, CountryOut, IndicatorIn, IndicatorOut
@@ -46,6 +48,42 @@ def create_country(data: CountryIn, admin: AdminUser, conn: Conn):
         ).fetchone()
     except psycopg.errors.UniqueViolation:
         raise HTTPException(status_code=409, detail="Страна с таким кодом или названием уже есть")
+
+
+class EntryRuleOut(BaseModel):
+    """Условия въезда в страну для одного гражданства (для экрана «Страны»)."""
+
+    country_id: int
+    mode: str                       # rule: есть правило гражданства | unknown: у страны правила есть, но не для этого гражданства
+                                    # | general: у страны нет правил по гражданствам, действует общее правило из показателей
+    entry_type: str | None = None
+    visa_free_days: int | None = None
+    collected_at: date | None = None
+    source_url: str | None = None
+
+
+@router.get("/entry-rules", response_model=list[EntryRuleOut])
+def entry_rules_for_citizenship(
+    user: CurrentUser, conn: Conn,
+    citizenship: Annotated[str, Query(pattern=r"^[A-Z]{2}$", description="Двухбуквенный код гражданства, например TJ")],
+):
+    """Условия въезда по каждой стране для выбранного гражданства (последние по дате)."""
+    mine = {
+        r["country_id"]: r
+        for r in conn.execute(
+            "SELECT DISTINCT ON (country_id) country_id, entry_type, visa_free_days, collected_at, source_url FROM entry_rules "
+            "WHERE citizenship = %s ORDER BY country_id, collected_at DESC, id DESC", (citizenship,)).fetchall()
+    }
+    with_rules = {r["country_id"] for r in conn.execute("SELECT DISTINCT country_id FROM entry_rules").fetchall()}
+    countries = conn.execute("SELECT id FROM countries WHERE archived_at IS NULL ORDER BY name").fetchall()
+    out = []
+    for c in countries:
+        cid = c["id"]
+        if cid in mine:
+            out.append(EntryRuleOut(mode="rule", **mine[cid]))
+        else:
+            out.append(EntryRuleOut(country_id=cid, mode="unknown" if cid in with_rules else "general"))
+    return out
 
 
 @router.get("/{country_id}", response_model=CountryOut)
