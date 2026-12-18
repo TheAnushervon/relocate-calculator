@@ -1,6 +1,7 @@
 """GET /compare: таблица стран для одного профиля."""
 import pytest
 
+from seed import COUNTRIES
 from tests.conftest import admin_headers, user_headers
 
 PROFILE = {
@@ -40,14 +41,14 @@ def test_compare_requires_login(client):
     assert client.get("/compare?profile_id=1&expected_income_usd=1").status_code == 401
 
 
-def test_compare_lists_all_six_countries_with_data_first(client, db):
+def test_compare_lists_all_countries_with_data_first(client, db):
     _, usr, pid = setup(client, db)
     rows = compare(client, usr, pid).json()
-    assert len(rows) == 6
+    assert len(rows) == len(COUNTRIES)
     with_data = [r for r in rows if r["has_data"]]
     without = [r for r in rows if not r["has_data"]]
     assert {r["country_code"] for r in with_data} == {"KZ", "CH", "GE"}
-    assert {r["country_code"] for r in without} == {"DE", "MY", "EC"}
+    assert {r["country_code"] for r in without} == {c[0] for c in COUNTRIES} - {"KZ", "CH", "GE"}
     assert rows[:3] == with_data and rows[3:] == without          # страны без данных в конце
     assert all(r["verdict"] is None and r["shortfall_usd"] is None for r in without)
 

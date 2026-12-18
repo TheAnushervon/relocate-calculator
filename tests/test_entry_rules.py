@@ -21,7 +21,8 @@ from tests.conftest import auth, login_token, register, url_for
 
 ROOT = Path(__file__).resolve().parent.parent
 CIS = ["AM", "AZ", "BY", "KG", "KZ", "MD", "RU", "TJ", "TM", "UZ"]
-SIX = ["CH", "DE", "EC", "GE", "KZ", "MY"]
+ALL_CODES = [c[0] for c in COUNTRIES]
+N_RULES = len(CIS) * len(ALL_CODES)          # правило на каждое гражданство СНГ и каждую страну
 
 
 @pytest.fixture
@@ -48,7 +49,7 @@ def by_pair():
 
 def test_file_has_every_cis_citizenship_for_every_country():
     pairs = by_pair()
-    assert len(pairs) == 60 and set(pairs) == {(c, k) for c in CIS for k in SIX}
+    assert len(pairs) == N_RULES and set(pairs) == {(c, k) for c in CIS for k in ALL_CODES}
 
 
 def test_every_row_has_source_date_and_note():
@@ -69,11 +70,23 @@ def test_known_cases_from_wikipedia():
     assert "биометрическ" in p[("MD", "DE")]["note"]
 
 
+def test_known_cases_for_the_ten_more_countries():
+    p = by_pair()
+    seen = {k: (p[k]["entry_type"], p[k].get("visa_free_days") or "") for k in [
+        ("TJ", "TR"), ("TJ", "TH"), ("TJ", "AM"), ("RU", "TR"), ("RU", "PL"), ("RU", "MX"), ("MD", "PT"), ("AM", "AM"), ("AZ", "AM"), ("KG", "MX"), ("UZ", "RS")]}
+    assert seen == {
+        ("TJ", "TR"): ("visa_required", ""), ("TJ", "TH"): ("evisa", ""), ("TJ", "AM"): ("visa_free", "180"),
+        ("RU", "TR"): ("visa_free", "60"), ("RU", "PL"): ("visa_required", ""), ("RU", "MX"): ("evisa", ""),
+        ("MD", "PT"): ("visa_free", "90"), ("AM", "AM"): ("citizen", ""), ("AZ", "AM"): ("visa_required", ""),
+        ("KG", "MX"): ("visa_required", ""), ("UZ", "RS"): seen[("UZ", "RS")]}
+    assert "запрещён" in p[("RU", "PL")]["note"] and "биометрическ" in p[("MD", "PT")]["note"]
+
+
 def test_tajik_rows_match_the_earlier_country_level_data():
     """Прежние данные страны были составлены для таджикского паспорта: строки TJ должны с ними совпадать."""
     old = {r["code"]: (r["entry_type"], r.get("visa_free_days") or "") for r in read_indicators(ROOT / "data" / "country_indicators.csv")}
     new = {k: (v["entry_type"], v.get("visa_free_days") or "") for (c, k), v in by_pair().items() if c == "TJ"}
-    assert new == old
+    assert new == old                                              # для всех 16 стран: общее правило страны = правило для TJ
 
 
 def test_germany_and_switzerland_need_visa_except_moldova():
@@ -87,10 +100,10 @@ def test_germany_and_switzerland_need_visa_except_moldova():
 # ---------------------------------------------------------------- загрузка
 
 def test_load_puts_sixty_rows_and_repeat_adds_nothing(seeded):
-    assert run_load(seeded, read_rows(DEFAULT_FILE)) == {"inserted": 60, "updated": 0, "skipped": 0}
-    assert run_load(seeded, read_rows(DEFAULT_FILE)) == {"inserted": 0, "updated": 0, "skipped": 60}
+    assert run_load(seeded, read_rows(DEFAULT_FILE)) == {"inserted": N_RULES, "updated": 0, "skipped": 0}
+    assert run_load(seeded, read_rows(DEFAULT_FILE)) == {"inserted": 0, "updated": 0, "skipped": N_RULES}
     with psycopg.connect(seeded) as c:
-        assert c.execute("SELECT count(*) FROM entry_rules").fetchone()[0] == 60
+        assert c.execute("SELECT count(*) FROM entry_rules").fetchone()[0] == N_RULES
 
 
 def test_manual_edit_survives_reload_unless_update(seeded):
@@ -101,7 +114,7 @@ def test_manual_edit_survives_reload_unless_update(seeded):
     q = "SELECT visa_free_days FROM entry_rules WHERE citizenship = 'TJ' AND country_id = (SELECT id FROM countries WHERE code = 'KZ')"
     with psycopg.connect(seeded) as c:
         assert c.execute(q).fetchone()[0] == 7
-    assert run_load(seeded, read_rows(DEFAULT_FILE), update=True)["updated"] == 60
+    assert run_load(seeded, read_rows(DEFAULT_FILE), update=True)["updated"] == N_RULES
     with psycopg.connect(seeded) as c:
         assert c.execute(q).fetchone()[0] == 30
 
@@ -135,9 +148,9 @@ def test_seed_command_loads_entry_rules(make_db):
     url = url_for(make_db())
     assert migrate.apply_migrations(url, quiet=True) == 0
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "seed.py"), "--db", url], capture_output=True, text=True, cwd=ROOT)
-    assert r.returncode == 0 and "Условия въезда из data/entry_rules.csv: добавлено 60" in r.stdout, r.stdout + r.stderr
+    assert r.returncode == 0 and f"Условия въезда из data/entry_rules.csv: добавлено {N_RULES}" in r.stdout, r.stdout + r.stderr
     again = subprocess.run([sys.executable, str(ROOT / "scripts" / "seed.py"), "--db", url], capture_output=True, text=True, cwd=ROOT)
-    assert "Условия въезда из data/entry_rules.csv: добавлено 0, пропущено (уже есть) 60" in again.stdout
+    assert f"Условия въезда из data/entry_rules.csv: добавлено 0, пропущено (уже есть) {N_RULES}" in again.stdout
 
 
 # ---------------------------------------------------------------- формула
@@ -242,7 +255,7 @@ def test_country_without_rules_keeps_general_rule(app_client):
     """Страна, которой нет в entry_rules, считается по прежнему общему правилу (страница страны)."""
     client, url = app_client
     with psycopg.connect(url, autocommit=True) as c:
-        cid = c.execute("INSERT INTO countries (code, name) VALUES ('PT', 'Португалия') RETURNING id").fetchone()[0]
+        cid = c.execute("INSERT INTO countries (code, name) VALUES ('NZ', 'Новая Зеландия') RETURNING id").fetchone()[0]
         c.execute("INSERT INTO country_indicators (country_id, collected_at, cost_living_usd, rent_1br_usd, avg_net_salary_usd, tax_rate_pct, "
                   "entry_type, visa_free_days, source_url) VALUES (%s, '2026-12-18', 900, 600, 1500, 20, 'visa_free', 90, 'https://example.com')", (cid,))
     r = client.post("/assessments/preview", json={"profile_id": make_profile(client, "UZ"), "country_id": cid, "expected_income_usd": 3000})
@@ -263,10 +276,10 @@ def test_entry_rules_endpoint_per_citizenship(app_client):
     assert md[ids["DE"]]["source_url"].endswith("Moldovan_citizens")
     assert modes("TJ")[ids["DE"]]["entry_type"] == "visa_required"
     assert modes("KZ")[ids["KZ"]]["entry_type"] == "citizen"
-    assert all(row["mode"] == "unknown" for row in modes("US").values())            # у шести стран правила есть, для US нет
+    assert all(row["mode"] == "unknown" for row in modes("US").values())            # у всех стран правила есть, для US нет
     with psycopg.connect(url, autocommit=True) as c:
-        c.execute("INSERT INTO countries (code, name) VALUES ('PT', 'Португалия')")
-    pt = next(c["id"] for c in client.get("/countries").json() if c["code"] == "PT")
-    assert modes("TJ")[pt]["mode"] == "general"                                     # у новой страны правил по гражданствам нет
+        c.execute("INSERT INTO countries (code, name) VALUES ('NZ', 'Новая Зеландия')")
+    nz = next(c["id"] for c in client.get("/countries").json() if c["code"] == "NZ")
+    assert modes("TJ")[nz]["mode"] == "general"                                     # у новой страны правил по гражданствам нет
     assert client.get("/countries/entry-rules", params={"citizenship": "tj"}).status_code == 422
     assert client.get("/countries/entry-rules").status_code == 422
