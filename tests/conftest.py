@@ -55,6 +55,7 @@ def _clean_db(_migrated_db):
     with psycopg.connect(TEST_URL) as conn:
         conn.execute("TRUNCATE users RESTART IDENTITY CASCADE")
         conn.execute("DELETE FROM country_indicators")
+        conn.execute("DELETE FROM entry_rules")
         conn.execute("DELETE FROM countries WHERE code <> ALL(%s)", (SEED_CODES,))
         conn.execute("UPDATE countries SET archived_at = NULL")
     yield

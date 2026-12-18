@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from app.deps import Conn, CurrentUser
-from app.routers.assessments import BIGINT_MAX, IND_COLS, PROFILE_COLS, compute_result
+from app.routers.assessments import BIGINT_MAX, IND_COLS, PROFILE_COLS, apply_entry_rules, compute_result
 
 router = APIRouter(tags=["compare"])
 
@@ -55,6 +55,7 @@ def compare(
             ([c["id"] for c in countries],),
         ).fetchall()
     }
+    latest = apply_entry_rules(conn, profile["citizenship"], latest)
 
     rows = []
     for c in countries:

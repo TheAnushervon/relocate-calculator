@@ -81,9 +81,9 @@ def test_entry_rules_in_file():
 
 def test_load_puts_six_rows_into_database(seeded):
     stats = run_load(seeded, read_rows(DEFAULT_FILE))
-    assert stats == {"inserted": 6, "updated": 0, "skipped": 0}
+    assert stats == {"inserted": len(COUNTRIES), "updated": 0, "skipped": 0}
     t = table(seeded)
-    assert sorted(t) == ["CH", "DE", "EC", "GE", "KZ", "MY"]
+    assert sorted(t) == sorted(c[0] for c in COUNTRIES)
     assert t["KZ"][1:4] == (Decimal("578.00"), Decimal("332.90"), Decimal("697.38"))
     assert t["CH"][5] == "visa_required" and t["GE"][6] == 365
 
@@ -91,7 +91,7 @@ def test_load_puts_six_rows_into_database(seeded):
 def test_repeat_load_does_not_duplicate(seeded):
     run_load(seeded, read_rows(DEFAULT_FILE))
     before = table(seeded)
-    assert run_load(seeded, read_rows(DEFAULT_FILE)) == {"inserted": 0, "updated": 0, "skipped": 6}
+    assert run_load(seeded, read_rows(DEFAULT_FILE)) == {"inserted": 0, "updated": 0, "skipped": len(COUNTRIES)}
     assert table(seeded) == before
 
 
@@ -101,7 +101,7 @@ def test_manual_edit_is_not_overwritten_unless_update_requested(seeded):
         c.execute("UPDATE country_indicators SET cost_living_usd = 999 WHERE country_id = (SELECT id FROM countries WHERE code = 'KZ')")
     run_load(seeded, read_rows(DEFAULT_FILE))
     assert table(seeded)["KZ"][1] == Decimal("999.00")                      # ручная правка осталась
-    assert run_load(seeded, read_rows(DEFAULT_FILE), update=True) == {"inserted": 0, "updated": 6, "skipped": 0}
+    assert run_load(seeded, read_rows(DEFAULT_FILE), update=True) == {"inserted": 0, "updated": len(COUNTRIES), "skipped": 0}
     assert table(seeded)["KZ"][1] == Decimal("578.00")                      # --update вернул данные файла
 
 
@@ -110,7 +110,7 @@ def test_other_dates_are_kept_as_history(seeded):
     older = [r | {"collected_at": "2026-11-01"} for r in read_rows(DEFAULT_FILE) if r["code"] == "KZ"]
     assert run_load(seeded, older)["inserted"] == 1
     with psycopg.connect(seeded) as c:
-        assert c.execute("SELECT count(*) FROM country_indicators").fetchone()[0] == 7
+        assert c.execute("SELECT count(*) FROM country_indicators").fetchone()[0] == len(COUNTRIES) + 1
 
 
 def test_unknown_country_aborts_everything(seeded):
@@ -150,10 +150,10 @@ def test_seed_command_loads_countries_and_indicators_in_one_go(make_db):
     url = url_for(make_db())
     assert migrate.apply_migrations(url, quiet=True) == 0
     r = run_script("seed.py", url)
-    assert r.returncode == 0 and "добавлено 6" in r.stdout, r.stdout + r.stderr
-    assert len(table(url)) == 6
+    assert r.returncode == 0 and f"добавлено {len(COUNTRIES)}" in r.stdout, r.stdout + r.stderr
+    assert len(table(url)) == len(COUNTRIES)
     again = run_script("seed.py", url)
-    assert "добавлено 0, пропущено (уже есть) 6" in again.stdout
+    assert f"добавлено 0, пропущено (уже есть) {len(COUNTRIES)}" in again.stdout
     only = run_script("seed.py", url, "--no-indicators")
     assert only.returncode == 0 and "Показатели" not in only.stdout
 
@@ -177,9 +177,23 @@ def test_app_shows_assessments_for_all_six_countries_right_after_seed(make_db, m
         pid = client.post("/profiles", headers=h, json={"name": "Демо", "net_income_usd": 3000, "savings_usd": 8000, "monthly_expenses_usd": 1000,
                                                          "age": 28, "target_runway_months": 6}).json()["id"]
         rows = client.get("/compare", headers=h, params={"profile_id": pid, "expected_income_usd": 3000}).json()
-        assert len(rows) == 6 and all(r["has_data"] for r in rows)
+        assert len(rows) == len(COUNTRIES) and all(r["has_data"] for r in rows)
         assert {r["country_code"] for r in rows} == {c[0] for c in COUNTRIES}
         assert all(r["verdict"] in ("ready", "almost", "not_ready") for r in rows)
         kz = next(c["id"] for c in client.get("/countries", headers=h).json() if c["code"] == "KZ")
         ind = client.get(f"/countries/{kz}/indicators", headers=h).json()
         assert len(ind) == 1 and ind[0]["source_url"] == "https://wise.com/us/cost-of-living/kazakhstan" and ind[0]["cost_living_usd"] == 578
+
+
+def test_ten_more_countries_match_wise_pages():
+    """Значения новых стран сверены с живыми страницами Wise 18.12.2026 (расходы без аренды, аренда вне центра, чистая зарплата)."""
+    expected = {"TR": (596, "436.06", "1077.73"), "AE": (1008, "1101.35", "2849.21"), "TH": (630, "293.53", "562.93"),
+                "RS": (712, "354.72", "945.99"), "AM": (749, "549.16", "744.90"), "PT": (786, "808.00", "1308.18"),
+                "ES": (863, "792.74", "1961.77"), "PL": (793, "569.18", "1603.35"), "VN": (394, "271.90", "413.74"),
+                "MX": (704, "462.76", "773.90")}
+    got = {r["code"]: (Decimal(r["cost_living_usd"]), Decimal(r["rent_1br_usd"]), Decimal(r["avg_net_salary_usd"])) for r in read_rows(DEFAULT_FILE)}
+    for code, (cost, rent, salary) in expected.items():
+        assert got[code] == (Decimal(cost), Decimal(rent), Decimal(salary)), code
+    taxes = {r["code"]: Decimal(r["tax_rate_pct"]) for r in read_rows(DEFAULT_FILE)}
+    assert (taxes["AE"], taxes["RS"], taxes["AM"]) == (0, 10, 20)             # без налога, плоские ставки
+    assert all("wise.com/us/cost-of-living/" in r["source_url"] for r in read_rows(DEFAULT_FILE))

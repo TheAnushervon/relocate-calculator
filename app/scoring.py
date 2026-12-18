@@ -35,7 +35,7 @@ class IndicatorInput:
     cost_living_usd: Decimal
     rent_1br_usd: Decimal
     tax_rate_pct: Decimal
-    entry_type: str                      # visa_free | evisa | visa_required
+    entry_type: str                      # visa_free | evisa | visa_required | citizen | unknown
     visa_free_days: int | None = None
     min_savings_usd: Decimal | None = None
     min_income_usd: Decimal | None = None  # миграция 002; None = условия по доходу нет
@@ -92,6 +92,11 @@ def _runway(savings: Decimal, monthly_cost: Decimal, target_months: int) -> tupl
 
 
 def _entry(profile: ProfileInput, expected_income: Decimal, ind: IndicatorInput) -> Item:
+    if ind.entry_type == "citizen":
+        return Item("entry", "pass", None, None, "Вы гражданин этой страны: виза не нужна")
+    if ind.entry_type == "unknown":
+        # данных о въезде для этого гражданства нет: не показываем зелёный, пока нет подтверждения
+        return Item("entry", "warn", None, None, "Нет данных о въезде для вашего гражданства: проверьте условия на сайте МИД страны")
     if ind.entry_type == "visa_free":
         days = ind.visa_free_days or 0
         if days >= VISA_FREE_PASS_DAYS:

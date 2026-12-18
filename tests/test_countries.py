@@ -3,6 +3,8 @@ from datetime import date, timedelta
 
 import pytest
 
+from seed import COUNTRIES
+
 from tests.conftest import admin_headers, user_headers
 
 IND = {
@@ -49,7 +51,7 @@ def test_countries_require_login(client, method, url):
 def test_user_can_read_but_not_change(client):
     h = user_headers(client)
     cid = country_id(client, h)
-    body = {"code": "AM", "name": "Армения", "region": "Кавказ"}
+    body = {"code": "NZ", "name": "Новая Зеландия", "region": "Кавказ"}
     assert client.get("/countries", headers=h).status_code == 200
     assert client.get(f"/countries/{cid}", headers=h).status_code == 200
     assert client.get(f"/countries/{cid}/indicators", headers=h).status_code == 200
@@ -66,19 +68,19 @@ def test_user_can_read_but_not_change(client):
 def test_seeded_countries_are_listed_sorted_by_name(client):
     h = user_headers(client)
     data = client.get("/countries", headers=h).json()
-    assert {c["code"] for c in data} == {"KZ", "GE", "DE", "MY", "EC", "CH"}
+    assert {c["code"] for c in data} == {c[0] for c in COUNTRIES}
     names = [c["name"] for c in data]
     assert names == sorted(names)
 
 
 def test_admin_country_crud_and_archive(client, db):
     adm = admin_headers(client, db)
-    r = client.post("/countries", json={"code": " am ", "name": "Армения", "region": "Кавказ"}, headers=adm)
-    assert r.status_code == 201 and r.json()["code"] == "AM"  # код нормализуется
+    r = client.post("/countries", json={"code": " nz ", "name": "Новая Зеландия", "region": "Кавказ"}, headers=adm)
+    assert r.status_code == 201 and r.json()["code"] == "NZ"  # код нормализуется
     cid = r.json()["id"]
 
-    upd = client.put(f"/countries/{cid}", json={"code": "AM", "name": "Республика Армения", "region": "Кавказ"}, headers=adm)
-    assert upd.status_code == 200 and upd.json()["name"] == "Республика Армения"
+    upd = client.put(f"/countries/{cid}", json={"code": "NZ", "name": "Республика Новая Зеландия", "region": "Кавказ"}, headers=adm)
+    assert upd.status_code == 200 and upd.json()["name"] == "Республика Новая Зеландия"
 
     assert client.delete(f"/countries/{cid}", headers=adm).status_code == 204
     assert cid not in [c["id"] for c in client.get("/countries", headers=adm).json()]
@@ -89,10 +91,10 @@ def test_admin_country_crud_and_archive(client, db):
 def test_country_duplicates_and_bad_codes(client, db):
     adm = admin_headers(client, db)
     assert client.post("/countries", json={"code": "kz", "name": "Другой Казахстан"}, headers=adm).status_code == 409
-    assert client.post("/countries", json={"code": "AM", "name": "Казахстан"}, headers=adm).status_code == 409
-    for bad in ({"code": "KAZ", "name": "x"}, {"code": "1A", "name": "x"}, {"code": "AM", "name": ""}, {"code": "AM"}):
+    assert client.post("/countries", json={"code": "NZ", "name": "Казахстан"}, headers=adm).status_code == 409
+    for bad in ({"code": "KAZ", "name": "x"}, {"code": "1A", "name": "x"}, {"code": "NZ", "name": ""}, {"code": "NZ"}):
         assert client.post("/countries", json=bad, headers=adm).status_code == 422
-    assert client.post("/countries", json={"code": "AM", "name": "x", "id": 77}, headers=adm).status_code == 422
+    assert client.post("/countries", json={"code": "NZ", "name": "x", "id": 77}, headers=adm).status_code == 422
     assert client.get("/countries/99999999999999999999", headers=adm).status_code == 422
     assert client.get("/countries/999999", headers=adm).status_code == 404
 

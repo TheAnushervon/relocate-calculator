@@ -69,3 +69,13 @@ def test_dom_is_replaced_only_through_null_safe_helper():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert js.count(".replaceChildren(") == 1, "replaceChildren допустим только внутри setChildren"
     assert "function setChildren" in js and "!== null" in js
+
+
+def test_ui_files_are_revalidated_so_old_design_is_not_served_from_cache(client):
+    for path in ("/ui/", "/ui/app.js", "/ui/style.css"):
+        r = client.get(path)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache", path
+        assert r.headers.get("etag"), path                                  # без ETag no-cache каждый раз качал бы файл заново
+    first = client.get("/ui/style.css")
+    again = client.get("/ui/style.css", headers={"If-None-Match": first.headers["etag"]})
+    assert again.status_code == 304                                          # файл не изменился: передавать его заново не нужно

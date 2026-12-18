@@ -41,6 +41,8 @@ def create_app() -> FastAPI:
             response.headers["Content-Security-Policy"] = UI_CSP
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["Referrer-Policy"] = "no-referrer"
+            # браузер каждый раз сверяется с сервером (ETag): после обновления интерфейса не остаётся старый вид из кэша
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     @app.get("/health")
