@@ -1,7 +1,7 @@
 """Заполняет справочник стран и показатели стран (идемпотентно: повторный запуск ничего не дублирует).
 
 Показатели берутся из data/country_indicators.csv (источник и дата в каждой строке; парсинг Numbeo не используется,
-значения внесены вручную и сверены, см. примечания в файле). Только страны: --no-indicators. Только показатели: scripts/load_indicators.py.
+значения внесены вручную и сверены, см. примечания в файле). Условия въезда по гражданствам: data/entry_rules.csv (scripts/load_entry_rules.py). Только страны: --no-indicators.
 
 Использование: python scripts/seed.py [--db URL] [--no-indicators]
 """
@@ -13,6 +13,7 @@ from pathlib import Path
 import psycopg
 from dotenv import load_dotenv
 
+from load_entry_rules import DEFAULT_FILE as ENTRY_FILE, load as load_entry, read_rows as read_entry
 from load_indicators import DEFAULT_FILE, load, read_rows
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -50,6 +51,10 @@ def main() -> int:
         with psycopg.connect(args.db) as conn:
             stats = load(conn, read_rows(DEFAULT_FILE))
         print(f"Показатели стран из data/country_indicators.csv: добавлено {stats['inserted']}, пропущено (уже есть) {stats['skipped']}")
+    if not args.no_indicators and ENTRY_FILE.exists():
+        with psycopg.connect(args.db) as conn:
+            stats = load_entry(conn, read_entry(ENTRY_FILE))
+        print(f"Условия въезда из data/entry_rules.csv: добавлено {stats['inserted']}, пропущено (уже есть) {stats['skipped']}")
     return 0
 
 

@@ -43,6 +43,11 @@ class AssessmentPreviewOut(BaseModel):
     indicator_id: int
     indicator_collected_at: date
     source_url: str
+    # по какому гражданству и откуда взяты условия въезда (None: общее правило страны)
+    entry_citizenship: str | None = None
+    entry_type: str | None = None
+    entry_source_url: str | None = None
+    entry_collected_at: date | None = None
 
 
 class AssessmentOut(BaseModel):
